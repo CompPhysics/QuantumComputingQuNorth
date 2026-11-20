@@ -1,0 +1,463 @@
+% ============================================================
+%  EIGEN-Q -- synthesis of the pairing and Hubbard results for the
+%  QuNorth flagship committee (Magne).  Six frames, 16:9.
+%
+%  Sources of every number on these slides:
+%    paper/eigenq_pairing.tex     (pairing model, 8 and 16 qubits)
+%    paper3/eigenq_hubbard.tex    (Hubbard model, 16 and 32 qubits)
+%    QuantumComputerApplication/Files/application.tex (the application)
+%  Figures: cropped panels of paper/figs/fig8.png, paper3/figs/fig11.png
+%  and paper3/figs/fig15.png, stored in presentation/figs/.
+%
+%  Build:  pdflatex eigenq_magne_talk.tex   (twice)
+% ============================================================
+\documentclass[aspectratio=169,9pt]{beamer}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+
+% ── Colors: the palette of the application form ─────────────
+\definecolor{qnblue}{RGB}{0,60,120}
+\definecolor{qnlight}{RGB}{220,232,245}
+\definecolor{qngray}{RGB}{90,90,100}
+\definecolor{qngreen}{RGB}{0,120,70}
+\definecolor{qnamber}{RGB}{190,110,0}
+
+% ── Theme ───────────────────────────────────────────────────
+\usetheme{default}
+\usefonttheme{professionalfonts}
+\setbeamertemplate{navigation symbols}{}
+\setbeamercolor{structure}{fg=qnblue}
+\setbeamercolor{frametitle}{fg=white,bg=qnblue}
+\setbeamercolor{title}{fg=qnblue}
+\setbeamercolor{block title}{fg=white,bg=qnblue}
+\setbeamercolor{block body}{bg=qnlight}
+\setbeamercolor{footline}{fg=qngray}
+\setbeamerfont{frametitle}{series=\bfseries,size=\large}
+\setbeamerfont{block title}{series=\bfseries,size=\small}
+\setbeamertemplate{itemize item}{\raisebox{0.15ex}{\scriptsize$\blacktriangleright$}}
+\setbeamertemplate{itemize subitem}{--}
+\setbeamertemplate{frametitle}{%
+  \nointerlineskip
+  \begin{beamercolorbox}[wd=\paperwidth,ht=3.0ex,dp=1.3ex,leftskip=0.5cm,rightskip=0.5cm]{frametitle}%
+    \usebeamerfont{frametitle}\insertframetitle
+  \end{beamercolorbox}}
+\setbeamertemplate{footline}{%
+  \leavevmode
+  \begin{beamercolorbox}[wd=\paperwidth,ht=2.2ex,dp=1.0ex,leftskip=0.5cm,rightskip=0.5cm]{footline}%
+    \scriptsize EIGEN-Q \,\textbar\, QuNorth flagship evaluation\hfill
+    \insertframenumber\,/\,\inserttotalframenumber
+  \end{beamercolorbox}}
+\setbeamersize{text margin left=0.5cm,text margin right=0.5cm}
+\setlength{\leftmargini}{1.1em}
+\setlength{\leftmarginii}{1.0em}
+
+% ── Macros ──────────────────────────────────────────────────
+\newcommand{\Deff}{\Delta_{\mathrm{eff}}}
+\newcommand{\done}{\textcolor{qngreen}{\ensuremath{\checkmark}}}
+\newcommand{\open}{\textcolor{qnamber}{\ensuremath{\circ}}}
+\newcommand{\met}[1]{\\{\scriptsize\textcolor{qngreen}{\ensuremath{\checkmark}\ application criterion met: #1}}}
+\newcommand{\e}[1]{\ensuremath{\times10^{#1}}}
+
+% ── Title data ──────────────────────────────────────────────
+\title{EIGEN-Q: from the application to gate-level results}
+\subtitle{Resolution refinement and the rodeo algorithm on the pairing and
+  Hubbard models,\\[2pt] with logical resource estimates for the Magne quantum computer}
+\author{Morten Hjorth-Jensen, for the EIGEN-Q team}
+\institute{Department of Physics, University of Oslo}
+\date{\today}   % replace by the date of the committee meeting
+
+% ============================================================
+\begin{document}
+% ============================================================
+
+% ── 1. Title ────────────────────────────────────────────────
+\begin{frame}[plain]
+  \vspace{0.5cm}
+  {\color{qnblue}\rule{\linewidth}{1.2pt}}\\[8pt]
+  {\usebeamerfont{title}\LARGE\bfseries\color{qnblue}\inserttitle}\\[8pt]
+  {\large\color{qngray}\insertsubtitle}\\[6pt]
+  {\color{qnblue}\rule{\linewidth}{1.2pt}}
+
+  \vspace{0.8cm}
+  {\large\insertauthor}\\[2pt]
+  {\small\color{qngray}\insertinstitute\ \textbar\ \insertdate}
+
+  \vspace{0.8cm}
+  {\small
+  \begin{tabular}{@{}p{0.47\linewidth}@{\hspace{0.04\linewidth}}p{0.47\linewidth}@{}}
+    \textbf{University of Oslo / Univ.\ of South-Eastern Norway}\newline
+    C.~Glittum, M.~Hjorth-Jensen, G.~Lange, F.~P.~Massel
+    &
+    \textbf{Michigan State University / FRIB}\newline
+    S.~Bogner, H.~Hergert, R.~LaRose, D.~Lee, J.~P.~Sadia
+  \end{tabular}}
+
+  \vspace{0.8cm}
+  {\footnotesize\color{qngray}
+  Based on two manuscripts (2026): \emph{Resolution refinement followed by the rodeo
+  algorithm: a gate-level benchmark of eigenstate-preparation routes on the pairing
+  Hamiltonian}, and \emph{Lattice refinement followed by the rodeo algorithm: a
+  gate-level benchmark \ldots{} on the Hubbard chain}.}
+\end{frame}
+
+% ── 2. The application ──────────────────────────────────────
+\begin{frame}{What the application promised}
+  \textbf{The bottleneck:} quantum simulation needs high-fidelity correlated
+  eigenstates.  Variational methods pay for training, adiabatic preparation for
+  closing gaps, and spectral filters a cost $\propto 1/p$ in the overlap $p$ of
+  their input.  EIGEN-Q combines two algorithms developed by the team:
+
+  \vspace{3pt}
+  \begin{center}
+  \begin{tikzpicture}[
+      node distance=8mm,
+      stage/.style={draw=qnblue,line width=0.8pt,fill=qnlight,rounded corners=2pt,
+                    minimum height=13mm,text width=34mm,align=center,font=\small},
+      arr/.style={-{Stealth[length=2.4mm]},line width=0.9pt,qnblue}]
+    \node[stage] (c) {\textbf{1. Coarse eigenstate}\\ small model space\\ (mean field or VQE)};
+    \node[stage,right=of c] (r) {\textbf{2. Resolution refinement}\\ prolong, then evolve\\ adiabatically for a time $T$};
+    \node[stage,right=of r] (f) {\textbf{3. Rodeo filter}\\ $M$ cycles, one ancilla,\\ mid-circuit measurement};
+    \node[right=5mm of f,font=\small,align=left,text width=16mm] (o) {eigenstate,\\ energy,\\ observables};
+    \draw[arr] (c)--(r); \draw[arr] (r)--(f); \draw[arr] (f)--(o);
+    \node[below=1mm of c,font=\footnotesize,qngray] {tractable: few qubits};
+    \node[below=1mm of r,font=\footnotesize,qngray] {overlap $p\to1$, no optimizer};
+    \node[below=1mm of f,font=\footnotesize,qngray] {infidelity falls as $2^{-M}$};
+  \end{tikzpicture}
+  \end{center}
+
+  \vspace{-3pt}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.51\linewidth}
+      \textbf{Committed in the work plan}
+      \begin{itemize}\setlength{\itemsep}{2pt}
+        \item Months 1--4: validation against exact diagonalization
+        \item Fidelity $\ge 0.95$; exponential rodeo convergence at success
+              probability $\sim p$; refinement time $T^{*}$ up to $20$--$50$ qubits
+        \item Critical comparison with VQE and phase estimation
+        \item Open-source code and publications
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.45\linewidth}
+      \begin{block}{Since submission (June 2026)}
+        Two gate-level benchmark studies, grown from the pairing-model
+        notebook of the application:
+        \begin{itemize}\setlength{\itemsep}{1pt}
+          \item \textbf{Pairing model}: $8$ and $16$ qubits
+          \item \textbf{Hubbard model}: $16$ and $32$ qubits
+        \end{itemize}
+        Every stage is compiled to rotations and CNOTs and validated against
+        exact results.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 3. Pairing model ────────────────────────────────────────
+\begin{frame}{Pairing model: the pipeline validated end to end}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.56\linewidth}
+      \textbf{Exactly solvable testbed:} two pairs on four levels ($8$ qubits)
+      and four pairs on eight levels ($16$ qubits); every stage is checked
+      against the exact solution.
+      \begin{itemize}\setlength{\itemsep}{3pt}
+        \item \textbf{Refinement} raises the overlap from $0.87$ to $0.998$
+              with no trained parameter
+              \met{fidelity $\ge0.95$}
+        \item \textbf{Rodeo filter} removes the rest geometrically: infidelity
+              $1.2\e{-3}\to2.4\e{-6}$ in ten cycles, acceptance $\simeq p$
+              \met{exponential convergence}
+        \item \textbf{Observables}, not only overlaps: level occupations
+              within $0.006$, correlation energy within $8\e{-4}$
+      \end{itemize}
+      \vspace{2pt}
+      \begin{block}{Results that transfer beyond the model}
+        \begin{itemize}\setlength{\itemsep}{0pt}
+          \item How the energy shift of the path must scale with size and coupling
+          \item The accuracy floor of a digital (fixed-step) rodeo filter
+          \item Rigorous adiabatic bounds overestimate the cost $10^{2}$--$10^{3}$ times
+        \end{itemize}
+      \end{block}
+    \end{column}
+    \begin{column}{0.41\linewidth}
+      \centering
+      \vspace{2pt}
+      \includegraphics[width=\linewidth]{figs/pairing_rodeo_convergence.png}\\[1pt]
+      \parbox{\linewidth}{\footnotesize\color{qngray} Rodeo filtering at
+      $8$ qubits.  Red: refined input ($p=0.998$); blue: unrefined state
+      ($p=0.87$); dotted: exact ensemble formula.  Each cycle gains about a
+      factor two in infidelity.}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 4. Hubbard model ────────────────────────────────────────
+\begin{frame}{Hubbard model: lattice refinement up to 32 qubits}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.53\linewidth}
+      \textbf{Quantum-materials target of the application:} chain
+      $4\to8\to16$ sites ($16$ and $32$ qubits) and plaquette
+      $2\times2\to4\times4$, validated against exact diagonalization.
+      \begin{itemize}\setlength{\itemsep}{4pt}
+        \item \textbf{Self-similar hierarchy}: the coarse Hamiltonian is again
+              a Hubbard model, $(t,U)\to(t/2,U/2)$.  Starting from a single
+              basis state, three refinements reach the $16$-site ground state
+              with overlap $0.9992$
+              \met{fidelity $\ge0.95$}
+        \item \textbf{Which gap matters}: the refinement time is set by a
+              symmetry-protected gap $\Deff$, $3$--$4$ times the spectral gap,
+              and stays at $T^{*}\simeq10/t$ for every $U/t$ from $0$ to $8$
+        \item \textbf{At 32 qubits} the coarse eigenstate starts ahead of the
+              mean-field state ($p_0=0.87$ against $0.72$) and reaches
+              $10^{-3}$ in less than half the evolution time
+        \item \textbf{A safeguard}: the coarse state must carry the quantum
+              numbers of the target (the 2D plaquette has zero overlap
+              otherwise), which can be checked before any gate is spent
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.44\linewidth}
+      \centering
+      \vspace{2pt}
+      \includegraphics[width=\linewidth]{figs/hubbard_transport_32q.png}\\[1pt]
+      \parbox{\linewidth}{\footnotesize\color{qngray} Chain $8\to16$ at
+      $U=4t$: infidelity against evolution time.  Green: resolution
+      refinement; purple: standard adiabatic ramp from the free-fermion
+      state; orange: a two-local variant of the refinement path, limited by
+      a ceiling.}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 5. Critical comparison ──────────────────────────────────
+\begin{frame}{Critical comparison at matched accuracy: which route earns its gates?}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.56\linewidth}
+      Best number of logical CNOTs per accepted preparation found, at a
+      target infidelity of $10^{-3}$:\\[4pt]
+      {\small
+      \setlength{\tabcolsep}{4pt}
+      \begin{tabular}{@{}lccc@{}}
+        \toprule
+        & Pairing & Hubbard & Hubbard\\
+        route & $16$ qubits & $16$ qubits & $32$ qubits\\
+        \midrule
+        Mean-field state $+$ filter only & --- & --- & ---\\
+        Single-layer ansatz $+$ filter & $2.4\e{5}$ & $5.1\e{4}$ & $5.9\e{5}$\\
+        ADAPT-VQE & $\mathbf{9.1\e{2}}$ & $1.7\e{4}$ & $7.9\e{5}$\\
+        Adiabatic ramp & $7.1\e{4}$ & $\mathbf{1.0\e{4}}$ & $\mathbf{7.5\e{4}}$\\
+        \textcolor{qnblue}{\textbf{Resolution refinement}} & $8.7\e{4}$ & $3.0\e{4}$ & $1.2\e{5}$\\
+        \bottomrule
+      \end{tabular}}\\[3pt]
+      {\scriptsize\color{qngray} ---: not reached within six filter cycles.
+      Variational training not counted.  Ideal logical gates; differences
+      below about $10\%$ are not resolved by the search.}
+
+      \vspace{0pt}
+      \begin{itemize}\setlength{\itemsep}{1.5pt}
+        \item \textbf{The premise holds}: filtering a mean-field state is not
+              enough; a preparation stage is required
+        \item \textbf{Optimizer-free adiabatic routes} reach
+              $10^{-3}$--$10^{-4}$ with $10^{4}$ to a few $10^{5}$ logical
+              CNOTs, mostly without any filter cycle
+        \item \textbf{Variational routes} win on the pairing model (small,
+              symmetry-adapted pool) and fall behind on the Hubbard chain as
+              it grows: about ten times the ramp at $32$ qubits
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.41\linewidth}
+      \centering
+      \includegraphics[width=0.84\linewidth]{figs/hubbard_frontier_32q.png}\\[0pt]
+      \parbox{\linewidth}{\centering\scriptsize\color{qngray} Hubbard chain,
+      $32$ qubits.  Black: ramp; purple: refinement; dotted: variational
+      routes and the two-local path.}
+
+      \vspace{4pt}
+      \begin{block}{Refinement against the plain ramp}
+        Within $15$--$42\%$ on the pairing model.  On the Hubbard chain
+        $3$--$3.5$ times the ramp at $16$ qubits and $1.6$--$1.9$ times at
+        $32$: the gap narrows for the reason the application gave, but has
+        not closed.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 6. Scorecard and Magne ──────────────────────────────────
+\begin{frame}{Application and results side by side, and what we would run on Magne}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.57\linewidth}
+      {\small
+      \setlength{\tabcolsep}{3pt}
+      \begin{tabular}{@{}c>{\raggedright\arraybackslash}p{0.36\linewidth}>{\raggedright\arraybackslash}p{0.55\linewidth}@{}}
+        \toprule
+        & \textbf{Application} & \textbf{Status}\\
+        \midrule
+        \done & Classical validation with exact baseline (months 1--4)
+              & Pairing ($8$, $16$ qubits); Hubbard chain ($16$, $32$ qubits)
+                and $2\times2\to4\times4$\\ \addlinespace[3pt]
+        \done & Fidelity $\ge0.95$
+              & $0.998$ (pairing), $>0.999$ (Hubbard), before any filtering\\ \addlinespace[3pt]
+        \done & Exponential rodeo convergence at success probability $\sim p$
+              & Confirmed; accuracy floor of the digital filter quantified\\ \addlinespace[3pt]
+        \done & Critical comparison with VQE (months 9--14)
+              & Done in simulation at gate level: UCC, ADAPT-VQE, adiabatic ramp\\ \addlinespace[3pt]
+        \done & Publications, open-source code
+              & Two manuscripts; tested Python package with executable notebooks\\ \addlinespace[3pt]
+        \open & Scaling of $T^{*}$ up to $20$--$50$ qubits
+              & Set by a symmetry-protected gap, tested to $32$ qubits; no
+                scaling law claimed yet\\ \addlinespace[3pt]
+        \open & Quantum dots, molecules, nuclei; closed-loop control
+              & Next.  The filter's acceptance statistics are the diagnostic
+                the control loop will use\\
+        \bottomrule
+      \end{tabular}}
+    \end{column}
+    \begin{column}{0.40\linewidth}
+      \begin{block}{Logical resources per accepted preparation}
+        \setlength{\tabcolsep}{3pt}\small
+        \begin{tabular}{@{}lcc@{}}
+          system & qubits & CNOTs\\
+          \midrule
+          Pairing, 3--4 levels & $7$--$9$ & $10^{3}$--$10^{4}$\\
+          Hubbard, $8$ sites & $17$--$24$ & $10^{4}$--$10^{5}$\\
+          Hubbard, $16$ sites & $33$--$48$ & $3\e{4}$--$2\e{5}$\\
+        \end{tabular}\\[3pt]
+        {\footnotesize Needs one ancilla with mid-circuit measurement and
+        reset, and arbitrary-angle rotations.}
+      \end{block}
+      \vspace{2pt}
+      \begin{itemize}\setlength{\itemsep}{3pt}
+        \item The whole ladder fits within Magne's $50$ logical qubits
+        \item \textbf{Verdict so far}: refinement $+$ rodeo is validated and
+              optimizer-free, but not yet the cheapest route.  Whether it
+              becomes so at $20$--$50$ qubits is the question for Magne
+        \item \textbf{Still to do}: noise and error correction, shot budgets,
+              calibration on the device
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 7. Discussion: match with the hardware ──────────────────
+%  Magne column: public announcements by QuNorth, Atom Computing and
+%  Microsoft (50 logical qubits from about 1,200 neutral atoms; all-to-all
+%  connectivity; mid-circuit measurement with qubit reset and reuse;
+%  24 logical qubits entangled and 28 used in an algorithm, Nov. 2024).
+%  Entries marked "our estimate" are derived from the Pauli-string and
+%  step counts of the two papers; they are not tabulated there.
+\begin{frame}{Topics for discussion (1/2): match with the hardware}
+  % NB: no brace group directly after the title (beamer would read it as a subtitle)
+  \begingroup\small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.40\linewidth}>{\raggedright\arraybackslash}p{0.255\linewidth}c>{\raggedright\arraybackslash}p{0.25\linewidth}@{}}
+    \toprule
+    \textbf{What the circuits need} & \textbf{Magne (public information)} & & \textbf{Assessment}\\
+    \midrule
+    \textbf{Qubits:} $7$ to $48$ logical (one ancilla, up to $15$ work qubits)
+      & $50$ logical qubits, about $1\,200$ neutral atoms
+      & \done & The whole ladder fits\\ \addlinespace[2pt]
+    \textbf{Connectivity:} long-range pairs; one ancilla controls every qubit
+      & All-to-all, through atom movement
+      & \done & Our counts assume no routing overhead\\ \addlinespace[2pt]
+    \textbf{Mid-circuit measurement} and reset of one ancilla, at most six per run
+      & Measurement with qubit reset and reuse
+      & \done & Fast feed-forward is optional\\ \addlinespace[2pt]
+    \textbf{Post-selection} on the ancilla, acceptance $\simeq p\ge0.99$
+      & Error detection also discards runs
+      & \open & Combined acceptance to be measured\\ \addlinespace[2pt]
+    \textbf{Gates:} CNOT and arbitrary-angle rotations, about one per two CNOTs$^{*}$
+      & $24$ logical qubits entangled, $28$ in an algorithm (2024)
+      & \open & Cost of small-angle logical rotations\\ \addlinespace[2pt]
+    \textbf{Size:} $10^{3}$ to $10^{5}$ two-qubit gates; evolution in parallel
+    layers (about $20$ per step$^{*}$), filter serial through its ancilla
+      & Logical error rates and parallelism to be specified
+      & \open & Decides how far up the ladder we get\\
+    \bottomrule
+  \end{tabular}\\[1pt]
+  {\scriptsize\color{qngray} $^{*}$ Our estimates from the structure of the
+  compiled circuits (Hubbard chain); the papers tabulate CNOT counts only.}
+  \endgroup
+
+  \vspace{3pt}
+  \begin{block}{Questions for the Magne team}
+    \begin{columns}[T,onlytextwidth]
+      \begin{column}{0.49\linewidth}
+        \begin{itemize}\setlength{\itemsep}{0pt}
+          \item How are arbitrary-angle logical rotations realized?
+          \item Logical error per two-qubit gate and per measurement?
+        \end{itemize}
+      \end{column}
+      \begin{column}{0.49\linewidth}
+        \begin{itemize}\setlength{\itemsep}{0pt}
+          \item How many logical gates run in parallel?
+          \item Shots per circuit, and the software route (QDK, OpenQASM)?
+        \end{itemize}
+      \end{column}
+    \end{columns}
+  \end{block}
+\end{frame}
+
+% ── 8. Discussion: baselines and resources ──────────────────
+\begin{frame}{Topics for discussion (2/2): baseline comparison and resource estimates}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.42\linewidth}
+      \textbf{Classical baselines}
+      \begin{itemize}\setlength{\itemsep}{1pt}
+        \item Exact diagonalization for every case so far ($70$ to
+              $14\,400$ states): known answers, no claim of advantage
+        \item At $20$--$50$ qubits: DMRG, coupled cluster and IMSRG, as in
+              the application
+      \end{itemize}
+      \vspace{4pt}
+      \textbf{Quantum baselines}, same filter and cost model
+      \begin{itemize}\setlength{\itemsep}{1pt}
+        \item Mean-field state $+$ filter, adiabatic ramp, single-layer
+              UCC, ADAPT-VQE
+        \item Metric: infidelity against logical CNOTs per accepted
+              preparation
+        \item At $32$ qubits: refinement $1.6$--$1.9$ times the ramp,
+              variational routes about ten times
+      \end{itemize}
+      \vspace{4pt}
+      \textbf{Not yet compared:} phase estimation, polynomial filters, the
+      Hamiltonian-variational ansatz, noisy runs.
+    \end{column}
+    \begin{column}{0.56\linewidth}
+      \begin{block}{Logical resources per accepted preparation}
+        \footnotesize
+        \setlength{\tabcolsep}{5pt}
+        \begin{tabular}{@{}lcc@{}}
+          workload & qubits & CNOTs\\
+          \midrule
+          Pairing 4 levels, variational state & $8$ & $192$\\
+          Pairing 8 levels, ADAPT-VQE state & $16$ & $0.9$--$1.5\e{3}$\\
+          Pairing 3--4 levels, refined $+$ filter & $7$--$9$ & $10^{3}$--$10^{4}$\\
+          Pairing 8 levels, pair encoding, ramp & $9$ & $0.6$--$1.2\e{4}$\\
+          Hubbard 8 sites, ramp / refined & $17$ / $24$ & $1$--$2.4$ / $3$--$8.5\e{4}$\\
+          Hubbard 16 sites, ramp / refined & $33$ / $48$ & $0.3$--$1.2$ / $0.5$--$2.2\e{5}$\\
+        \end{tabular}\\[2pt]
+        {\scriptsize Hubbard targets: infidelity $10^{-3}$--$10^{-4}$ (8 sites),
+        $10^{-2}$--$3\e{-4}$ (16 sites).  One filter cycle adds
+        $2.0\e{4}$ (8 sites) or $1.8\e{5}$ (16 sites) CNOTs.}
+      \end{block}
+      \vspace{1pt}
+      \begin{itemize}\setlength{\itemsep}{2pt}
+        \item \textbf{Repetitions:} acceptance $\simeq p$, so about one run
+              per accepted state
+        \item \textbf{Error budget} (rule of thumb: error per gate below one
+              over the gate count): $10^{-3}$ for the first rungs, $10^{-5}$
+              at $32$ qubits
+        \item \textbf{Not included:} rotation synthesis, scheduling, energy
+              scan, variational training, noise
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\end{document}
