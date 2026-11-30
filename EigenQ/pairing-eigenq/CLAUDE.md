@@ -353,3 +353,31 @@ A change is done only when `make test` and `make check` pass and (if a paper
 changed) `make paper` / `make paper-ph` / `make paper-hubbard` builds without
 unresolved references; a change to `hubbard.py` or the Hubbard notebook also
 needs `make check-hubbard` to pass.
+
+## QDK implementation (added 2026-11-26, for the QuNorth/Microsoft workshop of 2026-12-09)
+- `QDKimplementations/`: the N=4, k=4, g=1 pairing case in Q# and QDK/Chemistry.
+  `pairing_model.qs` is the Q# source (PairHop, Diagonal, TrotterStep, Evolve,
+  PairRotation/PairAnsatz, CoarseTerm, PhaseOnAllZero, Refine, RodeoUnitary/RodeoCycle
+  and complete programs); `build_notebook_qdk.py [--execute]` builds, runs and checks
+  `PairingQDK.ipynb` (40 cells, 4 figures, about 3 min; needs `qdk` and
+  `qdk-chemistry`, developed with 1.34.0 / 2.3.0, NOT in requirements.txt and not
+  part of `make all`); slides `qdk_pairing_workshop.tex` (17 frames).  General
+  slides of both models: `Presentations/eigenq_pairing_hubbard_slides.tex`.
+- The notebook imports `pairinglib` and redefines no physics; every Q# block is
+  asserted against it (unitaries to 1e-5 = precision of `dump_operation`; pair
+  ansatz 0.636987 / 1.78e-4; refinement p = 0.992215 (T=16, 43 steps) and
+  0.997721 (T=30, 80 steps); rodeo post-selected infidelities to all digits).
+- QDK conventions: `Exp(P, theta, qs)` = exp(+i theta P); state dumps are
+  big-endian like pairinglib (qubit 0 = most significant bit); base-profile QIR
+  compiles a weight-w Pauli rotation into 2(w-2) CNOT + 1 Rzz, so CNOT-equivalents
+  = cx + 2 rzz reproduce the paper (192 / 296 / 416 / 14 / 26 660 / 49 600).  In a
+  seeded `qsharp.run`, shot i uses seed + i: independent batches need seeds
+  further apart than the number of shots.
+- QDK/Chemistry: the pairing term is the exchange integral (pq|pq) = -g/2; use the
+  eight-fold symmetric tensor (pq|pq) = (pq|qp) = -g/2, (pp|qq) = -g/4, (pp|pp) =
+  -g/2, which is H_pairing + g sum_{p<q} S_p.S_q (identical on seniority-zero
+  states, same ground state).  With only (pq|pq) set, MACIS gives 0.635548 but
+  the qubit mapper -1.364452.  Its Pauli strings are little-endian and
+  spin-blocked (`to_interleaved`).
+- The pure pairing Hamiltonian at k=4 has 60 non-identity Pauli strings of weight
+  <= 4; 325 strings of weight <= 8 is the model WITH the particle-hole term.

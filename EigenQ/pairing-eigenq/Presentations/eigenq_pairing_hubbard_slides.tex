@@ -1,0 +1,1019 @@
+% ============================================================
+%  Resolution refinement and the rodeo algorithm:
+%  summary slides of the pairing-model and Hubbard-model calculations.
+%  Twenty frames, 16:9.
+%
+%  Sources of every number on these slides:
+%    paper/eigenq_pairing.tex    (pairing model, 8 and 16 qubits)
+%    paper3/eigenq_hubbard.tex   (Hubbard model, 16 and 32 qubits)
+%  Figures (in Presentations/figs/) are the figures of the two papers:
+%    pairing_refinement_overlap.png     paper/figs/fig5.png  (left panel)
+%    pairing_rodeo_convergence.png      paper/figs/fig8.png
+%    pairing_trotter_pipeline.png       paper/figs/fig9.png
+%    pairing_frontier_16q.png           paper/figs/fig25.png
+%    hubbard_chain48_paths.png          paper3/figs/fig1.png
+%    hubbard_weights_U4.png             paper3/figs/fig2.png (left panel)
+%    hubbard_plaquette_levels.png       paper3/figs/fig5.png
+%    hubbard_transport_adapt_32q.png    paper3/figs/fig11.png
+%    hubbard_frontiers.png              paper3/figs/fig15.png
+%
+%  Build:  pdflatex eigenq_pairing_hubbard_slides.tex   (twice)
+% ============================================================
+\documentclass[aspectratio=169,9pt,t]{beamer}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit}
+
+% ── Colors ──────────────────────────────────────────────────
+\definecolor{qnblue}{RGB}{0,60,120}
+\definecolor{qnlight}{RGB}{220,232,245}
+\definecolor{qngray}{RGB}{90,90,100}
+\definecolor{qngreen}{RGB}{0,120,70}
+\definecolor{qnamber}{RGB}{190,110,0}
+
+% ── Theme ───────────────────────────────────────────────────
+\usetheme{default}
+\usefonttheme{professionalfonts}
+\setbeamertemplate{navigation symbols}{}
+\setbeamercolor{structure}{fg=qnblue}
+\setbeamercolor{frametitle}{fg=white,bg=qnblue}
+\setbeamercolor{title}{fg=qnblue}
+\setbeamercolor{block title}{fg=white,bg=qnblue}
+\setbeamercolor{block body}{bg=qnlight}
+\setbeamercolor{footline}{fg=qngray}
+\setbeamerfont{frametitle}{series=\bfseries,size=\large}
+\setbeamerfont{block title}{series=\bfseries,size=\small}
+\setbeamertemplate{itemize item}{\raisebox{0.15ex}{\scriptsize$\blacktriangleright$}}
+\setbeamertemplate{itemize subitem}{--}
+\setbeamertemplate{frametitle}{%
+  \nointerlineskip
+  \begin{beamercolorbox}[wd=\paperwidth,ht=3.0ex,dp=1.3ex,leftskip=0.5cm,rightskip=0.5cm]{frametitle}%
+    \usebeamerfont{frametitle}\insertframetitle
+  \end{beamercolorbox}\vskip-4pt}
+\setbeamertemplate{footline}{%
+  \leavevmode
+  \begin{beamercolorbox}[wd=\paperwidth,ht=2.2ex,dp=1.0ex,leftskip=0.5cm,rightskip=0.5cm]{footline}%
+    \scriptsize Resolution refinement and the rodeo algorithm
+    \,\textbar\, pairing and Hubbard models\hfill
+    \insertframenumber\,/\,\inserttotalframenumber
+  \end{beamercolorbox}}
+\setbeamersize{text margin left=0.5cm,text margin right=0.5cm}
+\setlength{\leftmargini}{1.1em}
+\setlength{\leftmarginii}{1.0em}
+
+% ── Macros ──────────────────────────────────────────────────
+\newcommand{\Hlow}{H_{\mathrm{low}}}
+\newcommand{\Hhigh}{H_{\mathrm{high}}}
+\newcommand{\Deff}{\Delta_{\mathrm{eff}}}
+\newcommand{\mubuf}{\mu_{\mathrm{buf}}}
+\newcommand{\e}[1]{\ensuremath{\times10^{#1}}}
+\newcommand{\figcap}[1]{{\footnotesize\color{qngray}#1}}
+\newcommand{\src}[1]{{\scriptsize\color{qngray}#1}}
+
+% ── Title data ──────────────────────────────────────────────
+\title{Resolution refinement and the rodeo algorithm}
+\subtitle{Gate-level benchmarks of eigenstate-preparation routes\\[2pt]
+  on the pairing and Hubbard models}
+\author{Morten Hjorth-Jensen}
+\institute{Department of Physics, University of Oslo}
+\date{\today}
+
+% ============================================================
+\begin{document}
+% ============================================================
+
+% ── 1. Title ────────────────────────────────────────────────
+\begin{frame}[plain]
+  \vspace{1.1cm}
+  {\color{qnblue}\rule{\linewidth}{1.2pt}}\\[8pt]
+  {\usebeamerfont{title}\LARGE\bfseries\color{qnblue}\inserttitle}\\[8pt]
+  {\large\color{qngray}\insertsubtitle}\\[6pt]
+  {\color{qnblue}\rule{\linewidth}{1.2pt}}
+
+  \vspace{0.7cm}
+  {\large\insertauthor}\\[2pt]
+  {\small\color{qngray}\insertinstitute\ \textbar\ \insertdate}
+
+  \vspace{0.5cm}
+  {\small In collaboration with Scott Bogner, Cecilie Glittum, Heiko Hergert,
+  Gunnar Lange, Ryan LaRose, Dean Lee, Francesco Pietro Massel and
+  Jean Paul Sadia}\\[2pt]
+  {\footnotesize\color{qngray} Michigan State University and FRIB
+  \textbar\ University of Oslo \textbar\ University of South-Eastern Norway}
+
+  \vspace{0.5cm}
+  {\footnotesize\color{qngray}
+  Based on two manuscripts (2026): \emph{Resolution refinement followed by the rodeo
+  algorithm: a gate-level benchmark of eigenstate-preparation routes on the pairing
+  Hamiltonian}, and \emph{Lattice refinement followed by the rodeo algorithm: a
+  gate-level benchmark of eigenstate-preparation routes on the Hubbard chain}.}
+\end{frame}
+
+% ── 2. Motivation ───────────────────────────────────────────
+\begin{frame}{Preparing eigenstates on a quantum computer: three routes, three obstacles}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.32\linewidth}
+      \begin{block}{Variational (VQE, ADAPT-VQE)}
+        \begin{itemize}\setlength{\itemsep}{1pt}
+          \item Classical optimization loop
+          \item Accuracy floor of the ansatz
+          \item Barren plateaus for expressive circuits
+        \end{itemize}
+      \end{block}
+    \end{column}
+    \begin{column}{0.32\linewidth}
+      \begin{block}{Adiabatic preparation}
+        \begin{itemize}\setlength{\itemsep}{1pt}
+          \item No optimizer
+          \item Evolution time set by the gap along the path
+          \item Diverges if the gap closes
+        \end{itemize}
+      \end{block}
+    \end{column}
+    \begin{column}{0.32\linewidth}
+      \begin{block}{Projective filters (QPE, rodeo)}
+        \begin{itemize}\setlength{\itemsep}{1pt}
+          \item Exponential convergence in the number of cycles
+          \item Cost $\propto 1/p$ for an input of overlap $p$
+          \item $p$ of a fixed reference falls with size
+        \end{itemize}
+      \end{block}
+    \end{column}
+  \end{columns}
+
+  \vspace{4pt}
+  \textbf{The limitations are complementary:} precondition the filter with an
+  adiabatic stage.
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \textbf{Resolution refinement}: lift an eigenstate of a coarse
+          Hamiltonian into a finer model space and transport it adiabatically
+          along a gapped path
+          \src{[Bogner \emph{et al.}, Phys.\ Lett.\ B \textbf{875}, 140363 (2026)]}
+    \item \textbf{Rodeo algorithm}: a projective energy filter with one
+          ancilla and mid-circuit measurement
+          \src{[Choi \emph{et al.}, Phys.\ Rev.\ Lett.\ \textbf{127}, 040505 (2021)]}
+  \end{itemize}
+
+  \vspace{1pt}
+  \begin{block}{The question that decides whether the refinement stage earns its gates}
+    Does refinement followed by filtering beat filtering the best input that
+    is available cheaply?  Tested at the gate level on the \textbf{pairing
+    model} ($8$ and $16$ qubits) and the \textbf{Hubbard model} ($16$ and $32$
+    qubits), every stage validated against exact diagonalization.
+  \end{block}
+\end{frame}
+
+% ── 3. Pipeline and benchmark ───────────────────────────────
+\begin{frame}{The pipeline, and a benchmark on equal terms}
+  \begin{center}
+  \begin{tikzpicture}[
+      node distance=8mm,
+      stage/.style={draw=qnblue,line width=0.8pt,fill=qnlight,rounded corners=2pt,
+                    minimum height=13mm,text width=34mm,align=center,font=\small},
+      arr/.style={-{Stealth[length=2.4mm]},line width=0.9pt,qnblue}]
+    \node[stage] (c) {\textbf{1. Coarse eigenstate}\\ small model space\\ (exact seed or VQE)};
+    \node[stage,right=of c] (r) {\textbf{2. Resolution refinement}\\ prolong, then evolve\\ adiabatically for a time $T$};
+    \node[stage,right=of r] (f) {\textbf{3. Rodeo filter}\\ $M$ cycles, one ancilla,\\ post-selection};
+    \node[right=5mm of f,font=\small,align=left,text width=16mm] (o) {eigenstate,\\ energy,\\ observables};
+    \draw[arr] (c)--(r); \draw[arr] (r)--(f); \draw[arr] (f)--(o);
+    \node[below=1mm of c,font=\footnotesize,qngray] {tractable: few qubits};
+    \node[below=1mm of r,font=\footnotesize,qngray] {overlap $p\to1$, no optimizer};
+    \node[below=1mm of f,font=\footnotesize,qngray] {infidelity falls as $2^{-M}$};
+  \end{tikzpicture}
+  \end{center}
+
+  \vspace{-2pt}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.47\linewidth}
+      \textbf{Inputs fed to the same Trotterized filter}
+      \begin{itemize}\setlength{\itemsep}{2pt}
+        \item Mean-field determinant (Hartree--Fock, free fermions)
+        \item Ordinary adiabatic ramp from the mean-field Hamiltonian
+        \item Single-layer unitary coupled cluster (UCCSD), also pruned
+        \item ADAPT-VQE, grown one operator at a time
+        \item Prolonged coarse state, unrefined and refined
+      \end{itemize}
+      \vspace{3pt}
+      Every stage is compiled to rotations and CNOTs with second-order
+      product formulas and simulated exactly.
+    \end{column}
+    \begin{column}{0.49\linewidth}
+      \begin{block}{Figure of merit}
+        Ground-state infidelity $1-\mathcal F_M$ of the accepted ensemble
+        against the CNOTs per accepted preparation,
+        \[
+          C_M=\frac{C_{\rm prep}+\sum_{m=1}^{M}\langle P_{m-1}\,c_m\rangle}{\langle P_M\rangle},
+        \]
+        with $c_m$ the cost of cycle $m$ and $P_m$ the acceptance.  Searched
+        over evolution time $T$, shift, step count $n_s$ and cycles
+        $M=0,\dots,6$; the best cost found at a target accuracy is reported.
+      \end{block}
+      \src{One-time costs (variational training, energy scan, calibration)
+      are not included.}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 4. Resolution refinement ────────────────────────────────
+\begin{frame}{Resolution refinement: adiabatic transport across resolutions}
+  The prolonged coarse eigenstate $P\,|\psi_{\rm low}\rangle$ follows the
+  interpolated, energy-shifted Hamiltonian
+  \[
+    H(s)=\cos^2\!\Big(\frac{\pi s}{2}\Big)\,P(\Hlow-\mu)P^\dagger
+        +\sin^2\!\Big(\frac{\pi s}{2}\Big)\,(\Hhigh-\mu),
+    \qquad s=\frac{t}{T},\qquad \mu=E_{\rm low}+\mubuf .
+  \]
+  \vspace{-6pt}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.50\linewidth}
+      \begin{itemize}\setlength{\itemsep}{4pt}
+        \item \textbf{Prolongation $P$}: an isometry from the coarse into the
+              fine space.  For a Galerkin pair, $P^\dagger\Hhigh P=\Hlow$,
+              the prolonged state keeps the coarse energy
+        \item \textbf{Shift $\mubuf$}: a relative penalty on the complement of
+              the prolonged subspace.  It sets the gap at $s=0$ and changes
+              the path dynamics, not the end-point spectrum
+        \item \textbf{Schedule}: $\sin^2(\pi s/2)$ has vanishing derivatives at
+              both ends, which removes the boundary terms of the adiabatic
+              bound
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.46\linewidth}
+      \begin{block}{The coarse term is a conditioned operator}
+        \vspace{-6pt}
+        \[
+          P(\Hlow-\mu)P^\dagger=(\Hlow-\mu)\otimes
+          |0\cdots0\rangle\langle0\cdots0|_{\rm new}
+        \]
+        Gate-free prolongation does not make this evolution gate-free: its
+        circuit is compiled and counted.
+      \end{block}
+      \vspace{1pt}
+      \begin{block}{Refinement is unitary: it does not purify}
+        \vspace{-6pt}
+        \[
+          1-F_{\rm refine}\le\big(\sqrt{\epsilon_{\rm low}}+a_{\rm ad}+\eta\big)^2
+        \]
+        coarse-state error, adiabatic leakage, product-formula error.
+      \end{block}
+    \end{column}
+  \end{columns}
+  \vspace{4pt}
+  \src{The circuit is optimizer-free in execution; its controls
+  $(T,\mubuf,n_s)$ are calibrated here against the exact answer.}
+\end{frame}
+
+% ── 5. Rodeo algorithm ──────────────────────────────────────
+\begin{frame}{The rodeo algorithm: a projective energy filter}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.47\linewidth}
+      \centering
+      \begin{tikzpicture}[scale=0.78,
+          gate/.style={draw=qnblue,line width=0.7pt,fill=qnlight,minimum height=6.5mm,
+                       minimum width=6.5mm,inner sep=2pt,font=\small},
+          wire/.style={line width=0.6pt}]
+        % wires
+        \draw[wire] (0,1.2)--(6.6,1.2);
+        \draw[wire] (0,0)--(6.6,0);
+        \node[left,font=\small] at (0,1.2) {$|0\rangle$};
+        \node[left,font=\small] at (0,0) {$|\psi_{k-1}\rangle$};
+        \node[right,font=\small] at (6.6,0) {$|\psi_{k}\rangle$};
+        % gates
+        \node[gate] (h1) at (0.8,1.2) {$H$};
+        \fill[qnblue] (2.2,1.2) circle (2pt);
+        \node[gate,minimum width=13mm] (u) at (2.2,0) {$e^{-iHt_k}$};
+        \draw[wire,qnblue] (2.2,1.2)--(u.north);
+        \node[gate,minimum width=13mm] (p) at (3.9,1.2) {$P(E\,t_k)$};
+        \node[gate] (h2) at (5.2,1.2) {$H$};
+        \node[gate] (m) at (6.1,1.2) {};
+        \draw[line width=0.5pt] (5.92,1.12) arc (160:20:0.19);
+        \draw[line width=0.5pt,-{Stealth[length=1.2mm]}] (6.1,1.08)--(6.23,1.36);
+        % repeat box
+        \draw[dashed,qngray,rounded corners=3pt] (0.3,-0.55) rectangle (6.5,1.75);
+        \node[font=\footnotesize,qngray] at (3.4,-0.8) {repeat $M$ times, resampling $t_k$};
+      \end{tikzpicture}
+
+      \vspace{4pt}
+      \raggedright
+      Post-selecting the ancilla in $|0\rangle$ applies
+      \[
+        K_t=\tfrac12\big(\mathbb 1+e^{iEt}e^{-iHt}\big),
+      \]
+      so an eigenstate $|E_j\rangle$ is multiplied by
+      $\cos[(E_j-E)t/2]$.  The times $t_k$ are random, with RMS width
+      $\sigma$; the ancilla is reset and reused.
+    \end{column}
+    \begin{column}{0.49\linewidth}
+      \begin{block}{Exact ensemble result at $E=E_0$, input $\sum_k c_k|E_k\rangle$}
+        \vspace{-8pt}
+        \begin{align*}
+          P_M&=p+\sum_{k\neq0}|c_k|^2q_k^{M},\qquad p=|c_0|^2,\\
+          1-\mathcal F_M&=\frac{\sum_{k\neq0}|c_k|^2q_k^{M}}{p+\sum_{k\neq0}|c_k|^2q_k^{M}},\\
+          q_k&=\tfrac12\big(1+e^{-(E_k-E_0)^2\sigma^2/2}\big)\ \ge\ \tfrac12 .
+        \end{align*}
+      \end{block}
+      \begin{itemize}\setlength{\itemsep}{3pt}
+        \item Acceptance tends to the input overlap $p$: about $1/p$
+              repetitions per accepted state
+        \item Large-gap limit:
+              $1-\mathcal F_M\simeq\frac{1-p}{p}\,2^{-M}$, a factor two per cycle
+        \item A better input saves cycles only logarithmically: whether a
+              preparation stage pays depends on the price of a cycle
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 6. Pairing model ────────────────────────────────────────
+\begin{frame}{Pairing model: an exactly solvable multi-resolution laboratory}
+  \[
+    H=\delta\sum_{p=0}^{k-1}p\sum_{\sigma}n_{p\sigma}
+     -\frac{g}{2}\sum_{p,q=0}^{k-1}a^\dagger_{p\uparrow}a^\dagger_{p\downarrow}
+       a_{q\downarrow}a_{q\uparrow},\qquad \delta=1 .
+  \]
+  \vspace{-6pt}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.47\linewidth}
+      \begin{itemize}\setlength{\itemsep}{4pt}
+        \item $k$ doubly degenerate levels, pairing strength $g$; seniority
+              is conserved and the model is solvable by the Richardson ansatz
+        \item Jordan--Wigner encoding on $2k$ qubits; every stage is checked
+              against full configuration interaction
+        \item \textbf{Refinement means increasing $k$ at fixed particle
+              number $N$}: the new levels start empty, so the prolongation
+              is gate-free
+        \item The seed can be a single determinant: at $N=4$ the $k=2$ space
+              is the filled Hartree--Fock state
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.50\linewidth}
+      \begin{block}{The two sizes studied}
+        \small
+        \setlength{\tabcolsep}{4pt}
+        \begin{tabular}{@{}lcc@{}}
+          & $N{=}4$, $k{=}4$ & $N{=}8$, $k{=}8$\\
+          \midrule
+          system qubits & $8$ & $16$\\
+          sector dimension & $70$ & $12\,870$\\
+          seniority-zero states & $6$ & $70$\\
+          refinement chains & $2{\to}4$, $3{\to}4$ & $4{\to}8$, $6{\to}8$\\
+          HF overlap at $g=1$ & $0.868$ & $0.690$\\
+          Trotter step, CNOTs & $296$ & $1\,360$\\
+          controlled step, CNOTs & $416$ & $1\,856$\\
+        \end{tabular}
+      \end{block}
+      \src{At $k=4$ the Hamiltonian has $60$ Pauli strings of weight up to
+      four; each pair-hopping block of $48$ CNOTs is exponentiated exactly.}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 7. Pairing: refinement ──────────────────────────────────
+\begin{frame}{Pairing model: refinement raises the overlap from 0.87 to 0.998}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.50\linewidth}
+      \textbf{Chain $k=2\to4$, $N=4$, $g=1$} (exact time slices)
+      \begin{itemize}\setlength{\itemsep}{4pt}
+        \item The prolonged state is the Hartree--Fock determinant, with
+              overlap $p_0=0.868$
+        \item Overlap $0.99$ at $T^{*}=16$, $0.9976$ at $T=25$ and $0.9988$ at
+              $T=30$, with no trained parameter
+        \item Energy $0.6397$ at $T=30$ against the exact $0.635548$
+              ($E_{\rm HF}=1$)
+        \item The spectrum along the path stays smooth and gapped; the
+              minimum gap, $0.60$, is set by the shift
+        \item Stronger coupling at fixed shift: $p_0$ falls to $0.62$ and
+              $T^{*}$ doubles at $g=2$
+      \end{itemize}
+      \vspace{3pt}
+      \begin{block}{A nuclear-structure object, not only an overlap}
+        After refinement and six filter cycles the level occupations agree
+        with the exact ones within $0.006$ and the correlation energy,
+        $-0.3645$, within $8\e{-4}$.
+      \end{block}
+    \end{column}
+    \begin{column}{0.46\linewidth}
+      \centering
+      \includegraphics[width=0.96\linewidth]{figs/pairing_refinement_overlap.png}\\[1pt]
+      \parbox{\linewidth}{\figcap{Overlap of the evolved state with the exact
+      $k=4$ ground state against the total adiabatic time $T$, for $N=2$
+      and $N=4$.}}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 8. Pairing: rodeo ───────────────────────────────────────
+\begin{frame}{Pairing model: the filter removes the remainder geometrically}
+  \centering
+  \includegraphics[width=0.70\linewidth]{figs/pairing_rodeo_convergence.png}\\[-1pt]
+  \parbox{0.96\linewidth}{\centering\figcap{$k=4$, $N=4$, $g=1$, $\sigma=3$, exact controlled
+  evolution.  Red: refined input ($p=0.9976$); blue: prolonged determinant
+  ($p=0.868$); dotted: exact ensemble expression.}}
+
+  \vspace{3pt}
+  \raggedright
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\linewidth}
+      \begin{itemize}\setlength{\itemsep}{2pt}
+        \item \textbf{Refined input}: infidelity $1.2\e{-3}$, $6.1\e{-4}$,
+              $3.8\e{-5}$ and $2.4\e{-6}$ after $1$, $2$, $6$ and $10$ cycles
+        \item \textbf{Unrefined determinant}: $1.5\e{-4}$ after ten cycles,
+              with the acceptance held at $0.868$
+        \item Each cycle gains about a factor two
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\linewidth}
+      \begin{itemize}\setlength{\itemsep}{2pt}
+        \item The sampled points scatter around the exact ensemble
+              expression; forty schedules carry no precision at the smallest
+              infidelities
+        \item An energy scan locates the target at $0.6362$ against the
+              exact $0.635548$
+        \item For a detuned target the acceptance, not the fidelity, is the
+              sensitive diagnostic
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 9. Pairing: circuit level ───────────────────────────────
+\begin{frame}{Pairing model at the circuit level: product formulas and the filter's floor}
+  \centering
+  \includegraphics[width=0.68\linewidth]{figs/pairing_trotter_pipeline.png}\\[-1pt]
+  \parbox{0.96\linewidth}{\centering\figcap{$k=4$, $N=4$, $g=1$.  Left: Trotterized refinement along the
+  $T=30$ path against the number of steps.  Right: rodeo infidelity with a
+  fixed step $\delta t$ in the controlled evolution.}}
+
+  \vspace{3pt}
+  \raggedright
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.46\linewidth}
+      \textbf{Refinement}
+      \begin{itemize}\setlength{\itemsep}{2pt}
+        \item $80$ second-order steps give $p=0.9977$ (exact slices:
+              $0.9988$)
+        \item The conditioned coarse term adds $14$ CNOTs to the $296$ of
+              a step for $2\to4$, but $350$ for $3\to4$
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.50\linewidth}
+      \textbf{Digital filter}
+      \begin{itemize}\setlength{\itemsep}{2pt}
+        \item Long-run state: the dominant eigenoperator of the averaged
+              post-selection map
+              $\mathcal K(\rho)=\mathbb E_t\big[\tilde K_t\,\rho\,\tilde K_t^\dagger\big]$
+        \item Floors $1.1\e{-4}$, $1.9\e{-3}$ and $0.15$ at
+              $\delta t=0.25$, $0.5$ and $1$
+        \item Too coarse a step is rejected by the filter itself
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 10. Pairing: transferable results ───────────────────────
+\begin{frame}{Pairing model: three results that transfer beyond the model}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.325\linewidth}
+      \begin{block}{1. A rule for the shift}
+        Response norm of the path at its start, for a shift buffer $b$:
+        \[
+          \chi_u(0)=\frac{\|Q\,\Hhigh P\psi_{\rm low}\|^2}{b^2},
+        \]
+        $Q=\mathbb 1-PP^\dagger$.  Pairing seed, $N_p=N/2$ pairs:
+        \[
+          \chi_u(0)=\frac{N_p(k-N_p)\,g^2}{4b^2}.
+        \]
+        \vspace{-4pt}
+        \centering\small
+        \setlength{\tabcolsep}{5pt}
+        \begin{tabular}{@{}cccc@{}}
+          \multicolumn{4}{c}{$k=8$, $N=8$, $g=1$}\\
+          \midrule
+          $\mubuf$ & $0.6$ & $2$ & $4$\\
+          $\chi_u(0)$ & $11.1$ & $1.00$ & $0.25$\\
+          $T^{*}$ & $50$ & $8$ & $6$\\
+        \end{tabular}
+
+        \vspace{3pt}
+        \raggedright\normalsize
+        Keep $\chi_u(0)$ of order one: the shift that is right at $k=4$ is
+        six times too slow at $k=8$.
+      \end{block}
+    \end{column}
+    \begin{column}{0.325\linewidth}
+      \begin{block}{2. The floor of a digital filter}
+        With a fixed-step product formula the filter no longer preserves the
+        true ground state.
+        \begin{itemize}\setlength{\itemsep}{3pt}
+          \item The dominant eigenoperator of the averaged map sets the
+                accuracy floor, its eigenvalue the acceptance per cycle
+          \item Floor $1.1\e{-4}$ at $\delta t=0.25$ ($8$ qubits) and
+                $4.8\e{-5}$ at $\delta t=0.1$ ($16$ qubits)
+          \item The acceptance decays geometrically, by $0.2\%$ per cycle,
+                instead of tending to $p$
+          \item A coarse step puts the floor above every target: a useful
+                diagnostic, not a guarantee
+        \end{itemize}
+      \end{block}
+    \end{column}
+    \begin{column}{0.325\linewidth}
+      \begin{block}{3. Rigorous bounds against practice}
+        Sufficient conditions on the adiabatic time and on the number of
+        Trotter steps, evaluated for $k=2\to4$:
+        \vspace{2pt}
+
+        {\centering\small
+        \setlength{\tabcolsep}{4pt}
+        \begin{tabular}{@{}lcc@{}}
+          & bound & needed\\
+          \midrule
+          time $T$ & $5.1\e{3}$ & $16$\\
+          steps & $3.4\e{4}$ & $160$ / $40$\\
+        \end{tabular}\par}
+
+        \vspace{3pt}
+        \src{Steps needed: first / second order.}
+        \vspace{3pt}
+
+        The bounds overestimate the cost by two to three orders of magnitude.
+        They pay for the global norm and gap, where the dynamics pays only for
+        the couplings of the tracked state: they certify convergence but do
+        not predict cost.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 11. Pairing: matched comparison ─────────────────────────
+\begin{frame}{Pairing model: matched comparison at 16 qubits (four pairs on eight levels)}
+  \centering
+  \includegraphics[width=0.66\linewidth]{figs/pairing_frontier_16q.png}\\[-1pt]
+  \parbox{0.96\linewidth}{\centering\figcap{Best CNOTs per accepted preparation found against the target
+  infidelity, $g=1$ (left) and $g=2$ (right).  Black: Hartree--Fock ramp;
+  purple: refinement $4\to8$; orange: single-layer ansatz with filter; red:
+  ADAPT-VQE.}}
+
+  \vspace{3pt}
+  \raggedright
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\linewidth}
+      \begin{itemize}\setlength{\itemsep}{2pt}
+        \item The single-layer ansatz degrades: infidelity
+              $3.1\e{-3}$ at $g=1$, $4.2\e{-2}$ at $g=2$
+        \item Both adiabatic routes reach $10^{-3}$ to $10^{-4}$ unfiltered
+              at $g=1$, with $7\e{4}$ to $2\e{5}$ CNOTs
+        \item The \textbf{ramp} is ahead by $22$--$42\%$ at $g=1$;
+              \textbf{refinement} by $12$--$14\%$ at $g=2$
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\linewidth}
+      \begin{itemize}\setlength{\itemsep}{2pt}
+        \item \textbf{ADAPT-VQE} from the seniority-zero pool reaches
+              $10^{-4}$ unfiltered with $1\,100$--$1\,500$ CNOTs, $80$--$300$
+              times below the cheapest adiabatic route
+        \item At $8$ qubits: pair ansatz $192$ CNOTs; ramp and refinement
+              $6\e{3}$ to $1.2\e{4}$, within $15\%$ of each other
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 12. Hubbard: lattice refinement ─────────────────────────
+\begin{frame}{Hubbard model: lattice refinement and a self-similar hierarchy}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\linewidth}
+      \centering
+      \begin{tikzpicture}[
+          cs/.style={circle,draw=qnblue,line width=0.8pt,fill=qnlight,minimum size=5mm,inner sep=0pt},
+          fs/.style={circle,draw=qnblue,line width=0.6pt,fill=white,minimum size=3.2mm,inner sep=0pt}]
+        \foreach \c in {0,1,2,3} {
+          \node[cs] (c\c) at (1.5*\c+0.375,1.1) {};
+          \node[fs] (a\c) at (1.5*\c,0) {};
+          \node[fs] (b\c) at (1.5*\c+0.75,0) {};
+          \draw[qnblue,line width=1.1pt] (a\c)--(b\c);
+          \draw[qngray,line width=0.4pt,-{Stealth[length=1.5mm]}] (c\c)--(a\c);
+          \draw[qngray,line width=0.4pt,-{Stealth[length=1.5mm]}] (c\c)--(b\c);
+        }
+        \foreach \c/\d in {0/1,1/2,2/3} {
+          \draw[qnblue,line width=0.8pt] (c\c)--(c\d);
+          \draw[qnblue,line width=0.5pt,densely dashed] (b\c)--(a\d);
+        }
+        \node[left,font=\footnotesize] at (-0.25,1.1) {coarse};
+        \node[left,font=\footnotesize] at (-0.25,0) {fine};
+      \end{tikzpicture}
+
+      \vspace{2pt}
+      \raggedright
+      Each coarse site is resolved into a block of $b$ fine sites; the
+      coarse orbital goes to the bonding combination of its block,
+      \[
+        c^\dagger_{c\sigma}\;\longmapsto\;
+        \frac{1}{\sqrt b}\sum_{f\in B(c)}c^\dagger_{f\sigma}.
+      \]
+      \vspace{-8pt}
+      \begin{block}{The Galerkin coarse model is again a Hubbard model}
+        \vspace{-8pt}
+        \begin{align*}
+          \text{chain:}\quad&\Hlow=H_{\rm Hub}(L;\,t/2,\,U/2)-tN\\
+          \text{square:}\quad&\Hlow=H_{\rm Hub}(L\times L;\,t/2,\,U/4)-2tN
+        \end{align*}
+        In one dimension $U/t$ is preserved, so the hierarchy can start
+        from the filled dimer, a single basis state.
+      \end{block}
+    \end{column}
+    \begin{column}{0.48\linewidth}
+      \textbf{Two refinement paths}
+      \begin{itemize}\setlength{\itemsep}{3pt}
+        \item \textbf{Path A}, the shift-controlled projector path of the
+              pairing study.  Its coarse term is conditioned on all
+              antibonding qubits being empty; with one shared flag qubit it
+              costs about $1.1$ fine steps
+        \item \textbf{Path B}, adiabatic un-dimerization: an extra hopping
+              $\Lambda$ on the intra-block bonds is switched off.  Two-local,
+              but with a ceiling $1-p\sim(t/\Lambda)^2$
+      \end{itemize}
+      \vspace{2pt}
+      \textbf{The baseline to beat}
+      \begin{itemize}
+        \item The ordinary ramp from the free-fermion determinant,
+              $H_R(s)=K+\sin^2(\pi s/2)\,U\sum_i n_{i\uparrow}n_{i\downarrow}$
+      \end{itemize}
+      \vspace{2pt}
+      \begin{block}{Cases studied ($N_\uparrow=N_\downarrow=2$, open boundaries)}
+        \small
+        \setlength{\tabcolsep}{4pt}
+        \begin{tabular}{@{}lcc@{}}
+          & qubits & states\\
+          \midrule
+          chain $4\to8$ & $16$ & $36\to784$\\
+          chain $8\to16$ & $32$ & $784\to14\,400$\\
+          plaquette $2\times2\to4\times4$ & $32$ & $36\to14\,400$\\
+        \end{tabular}
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 13. Hubbard: chain 4 -> 8 ───────────────────────────────
+\begin{frame}{Hubbard chain 4 to 8 sites: the refinement time does not grow with the coupling}
+  \centering
+  \includegraphics[width=0.70\linewidth]{figs/hubbard_chain48_paths.png}\\[-1pt]
+  \parbox{0.96\linewidth}{\centering\figcap{Infidelity $1-p(T)$ for $U/t=0,2,4,8$ along Path A (left; solid
+  $\mubuf=2t$, dashed $\mubuf=t$) and Path B (right; solid $\Lambda=16t$,
+  dashed $\Lambda=8t$).}}
+
+  \vspace{2pt}
+  \raggedright
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.40\linewidth}
+      \centering\small
+      \setlength{\tabcolsep}{5pt}
+      \begin{tabular}{@{}ccccc@{}}
+        \toprule
+        $U/t$ & $p_0$ & $\Delta/t$ & $\Deff/t$ & $p_A(16/t)$\\
+        \midrule
+        $0$ & $0.777$ & $0.532$ & $0.879$ & $0.99997$\\
+        $2$ & $0.814$ & $0.319$ & $0.780$ & $0.99996$\\
+        $4$ & $0.797$ & $0.223$ & $0.588$ & $0.99994$\\
+        $8$ & $0.750$ & $0.137$ & $0.366$ & $0.99991$\\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+    \begin{column}{0.57\linewidth}
+      \begin{itemize}\setlength{\itemsep}{2pt}
+        \item The prolonged coarse state is a good start at every coupling,
+              $p_0=0.75$--$0.81$
+        \item \textbf{Path A} reaches $1-p<10^{-3}$ at $T^{*}=10/t$ for all
+              four couplings, while the sector gap $\Delta$ falls by a factor
+              of four
+        \item \textbf{Path B} refines at a comparable rate but saturates at
+              a ceiling of a few $10^{-3}$
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 14. Hubbard: symmetry protection ────────────────────────
+\begin{frame}{Hubbard model: which gap controls the refinement? Symmetry protection}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.50\linewidth}
+      \begin{itemize}\setlength{\itemsep}{4pt}
+        \item The path conserves the total spin and the lattice symmetry, and
+              so does the prolongation
+        \item The state stays in its sector (singlet, reflection-even).  The
+              lowest fine excitations are triplets or odd states, with
+              weights of order $10^{-31}$
+        \item The transport is governed by the lowest excitation that
+              carries weight, $\Deff$:
+              \begin{center}\small
+              \setlength{\tabcolsep}{6pt}
+              \begin{tabular}{@{}lcc@{}}
+                & sector gap $\Delta$ & $\Deff$\\
+                \midrule
+                $8$ sites, $U=4t$ & $0.223t$ & $0.588t$\\
+                $8$ sites, $U=8t$ & $0.137t$ & $0.366t$\\
+                $16$ sites, $U=4t$ & $0.051t$ & $0.138t$\\
+              \end{tabular}
+              \end{center}
+        \item $\Deff$ sets the refinement time and the filter width,
+              $\sigma=5/\Deff$
+      \end{itemize}
+      \vspace{-2pt}
+      \begin{block}{A favorable observation, not a scaling law}
+        $\Deff$ itself shrinks with the size.  Symmetry excludes the
+        forbidden states but does not supply an asymptotically finite gap.
+      \end{block}
+    \end{column}
+    \begin{column}{0.46\linewidth}
+      \centering
+      \includegraphics[width=0.98\linewidth]{figs/hubbard_weights_U4.png}\\[1pt]
+      \parbox{\linewidth}{\figcap{Weights of the prolonged coarse ground state
+      on the eigenstates of the eight-site chain at $U=4t$, labeled by total
+      spin and reflection parity.  Only even singlets carry weight; dotted:
+      sector gap, dashed: $\Deff$.}}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 15. Hubbard: hierarchy and 2D ───────────────────────────
+\begin{frame}{Hubbard model: from a single basis state to 16 sites, and a warning from two dimensions}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.47\linewidth}
+      \textbf{The self-similar hierarchy at $U=4t$}
+
+      \vspace{3pt}
+      \centering
+      \begin{tikzpicture}[
+          st/.style={draw=qnblue,line width=0.8pt,fill=qnlight,rounded corners=2pt,
+                     minimum height=7mm,minimum width=11mm,font=\small,align=center},
+          arr/.style={-{Stealth[length=2mm]},line width=0.8pt,qnblue}]
+        \node[st] (d) {dimer};
+        \node[st,right=5mm of d] (f) {$4$ sites};
+        \node[st,right=5mm of f] (e) {$8$ sites};
+        \node[st,right=5mm of e] (s) {$16$ sites};
+        \draw[arr] (d)--(f); \draw[arr] (f)--(e); \draw[arr] (e)--(s);
+        \node[below=0.5mm of d,font=\scriptsize,qngray] {one basis state};
+        \node[below=0.5mm of e,font=\scriptsize,qngray] {$p=0.99988$};
+        \node[below=0.5mm of s,font=\scriptsize,qngray] {$p=0.99923$};
+      \end{tikzpicture}
+
+      \vspace{3pt}
+      \raggedright
+      \begin{itemize}\setlength{\itemsep}{2pt}
+        \item Three refinements of $T=16/t$ each, the refined state feeding
+              the next step, with no classical or variational preprocessing
+        \item The composed chain beats a single-shot refinement $2\to8$
+              ($0.9966$ at $T=16/t$)
+        \item \textbf{The coarse stage must be as accurate as the target}:
+              an admixture of other coarse eigenstates refines to other
+              fine eigenstates.  With $T=8/t$ in the first step, the second
+              saturates at its input overlap, $0.9979$
+        \item At $8\to16$ the sector gap is only $0.051t$, yet the overlap
+              reaches $0.99931$ at $T=16/t$
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.50\linewidth}
+      \textbf{Plaquette $2\times2\to4\times4$, two particles per spin}
+
+      \vspace{2pt}
+      \centering
+      \includegraphics[width=\linewidth]{figs/hubbard_plaquette_levels.png}\\[0pt]
+      \parbox{\linewidth}{\figcap{Lowest levels of the coarse plaquette (left)
+      and of the fine lattice (right) against $U/t$; marker: $C_{4v}$
+      irrep, color: total spin.}}
+
+      \vspace{2pt}
+      \raggedright
+      \begin{itemize}\setlength{\itemsep}{2pt}
+        \item The coarse ground state is a $B_1$ singlet, the fine one an
+              $A_2$ triplet: \textbf{zero overlap}, by spin and point group
+        \item Refining the coarse $A_2$ triplet instead: $p_0=0.647$ rises to
+              $0.99997$ at $T=16/t$
+      \end{itemize}
+      \vspace{-3pt}
+      \begin{block}{Lesson}
+        Refine the lowest coarse state in the symmetry sector of the target.
+        The filter cannot rescue a state of zero overlap.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 16. Hubbard: 32 qubits ──────────────────────────────────
+\begin{frame}{Hubbard chain 8 to 16 sites at the circuit level: 32 qubits}
+  \centering
+  \includegraphics[width=0.66\linewidth]{figs/hubbard_transport_adapt_32q.png}\\[-1pt]
+  \parbox{0.96\linewidth}{\centering\figcap{$U=4t$.  Left: infidelity against evolution time for the ramp
+  from the free-fermion determinant (purple), Path A (green) and Path B
+  (orange).  Right: ADAPT-VQE at $8$ and $16$ sites; horizontal lines:
+  single-layer UCCSD.}}
+
+  \vspace{3pt}
+  \raggedright
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\linewidth}
+      \begin{itemize}\setlength{\itemsep}{2pt}
+        \item The coarse eigenstate now \textbf{starts ahead} of the
+              determinant, $p_0=0.869$ against $0.716$, with the same
+              $\Deff=0.138t$
+        \item \textbf{Path A} reaches $10^{-3}$ at $T=16/t$, the ramp at
+              $T\simeq48$ to $64/t$; Path B sits at its ceiling of $5\e{-3}$
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\linewidth}
+      \begin{itemize}\setlength{\itemsep}{2pt}
+        \item Single-layer UCCSD: $1\,022$ parameters, $2.4\e{5}$ CNOTs,
+              infidelity $7.0\e{-3}$
+        \item ADAPT-VQE needs $187$ operators for $10^{-2}$: the ground state
+              spreads over many small amplitudes, unlike the pairing case
+        \item Step cost: $304$ CNOTs for the ramp, $304+2\times332$ for
+              Path A
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 17. Hubbard: cost frontiers ─────────────────────────────
+\begin{frame}{Hubbard model: cost frontiers at 16 and 32 qubits}
+  \centering
+  \includegraphics[width=0.70\linewidth]{figs/hubbard_frontiers.png}\\[-1pt]
+  \parbox{0.96\linewidth}{\centering\figcap{Best CNOTs per accepted preparation found against the target
+  infidelity at $U=4t$: chain $4\to8$ (left) and $8\to16$ (right).  Black:
+  ramp; purple: Path A; pink: Path B; red and orange: ADAPT-VQE and pruned
+  UCCSD with filter.}}
+
+  \vspace{3pt}
+  \raggedright
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\linewidth}
+      \begin{itemize}\setlength{\itemsep}{2pt}
+        \item An \textbf{unfiltered ramp} from the determinant is the
+              cheapest route at every target: $1.0$--$2.4\e{4}$ CNOTs at
+              $16$ qubits, $2.9\e{4}$--$1.2\e{5}$ at $32$
+        \item \textbf{Path A} is the cheapest route from the coarse
+              eigenstate: $3$--$3.5$ times the ramp at $16$ qubits,
+              $1.6$--$1.9$ times at $32$
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\linewidth}
+      \begin{itemize}\setlength{\itemsep}{2pt}
+        \item ADAPT-VQE is competitive only where it needs no filter cycle,
+              and is then still $1.5$--$1.7$ times the ramp
+        \item A filter cycle ($2.0\e{4}$ and $1.8\e{5}$ CNOTs) buys less than
+              the same gates spent on evolution
+        \item Differences below about $10\%$ are not resolved by the search
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 18. Side by side ────────────────────────────────────────
+\begin{frame}{Both models side by side: which route earns its gates?}
+  Best number of CNOTs per accepted preparation found, at a target
+  infidelity of $10^{-3}$:
+
+  \vspace{4pt}
+  \begin{center}
+  \setlength{\tabcolsep}{7pt}
+  \begin{tabular}{@{}lcccc@{}}
+    \toprule
+    & Pairing, $g=1$ & Pairing, $g=2$ & Hubbard, $U=4t$ & Hubbard, $U=4t$\\
+    route & $16$ qubits & $16$ qubits & $16$ qubits & $32$ qubits\\
+    \midrule
+    Mean-field determinant $+$ filter & --- & --- & --- & ---\\
+    Single-layer ansatz $+$ filter & $2.4\e{5}$ & $5.5\e{5}$ & $5.1\e{4}$ & $5.9\e{5}$\\
+    ADAPT-VQE & $\mathbf{9.1\e{2}}$ & $\mathbf{1.2\e{3}}$ & $1.7\e{4}$ & $7.9\e{5}$\\
+    Adiabatic ramp & $7.1\e{4}$ & $2.0\e{5}$ & $\mathbf{1.0\e{4}}$ & $\mathbf{7.5\e{4}}$\\
+    \textcolor{qnblue}{\textbf{Resolution refinement}} & $8.7\e{4}$ & $2.0\e{5}$ & $3.0\e{4}$ & $1.2\e{5}$\\
+    \midrule
+    refinement / ramp & $1.2$ & $1.0$ & $3.0$ & $1.6$\\
+    \bottomrule
+  \end{tabular}
+  \end{center}
+  \src{---: not reached within six filter cycles.  Bold: cheapest route.
+  Variational training, the energy scan and the calibration of the controls
+  are not counted.  Ideal logical gates.  Hubbard refinement: Path A with
+  the shared-flag coarse term.}
+
+  \vspace{5pt}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.32\linewidth}
+      \begin{block}{The premise holds}
+        Filtering a mean-field state is not enough.  A preparation stage is
+        required at every size studied.
+      \end{block}
+    \end{column}
+    \begin{column}{0.32\linewidth}
+      \begin{block}{Variational routes}
+        They win on the pairing model, with its small symmetry-adapted
+        pool, and fall behind on the Hubbard chain as it grows.
+      \end{block}
+    \end{column}
+    \begin{column}{0.32\linewidth}
+      \begin{block}{Refinement against the ramp}
+        Within $15$--$42\%$ on the pairing model.  On the Hubbard chain the
+        gap narrows with size but has not closed.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 19. Conclusions ─────────────────────────────────────────
+\begin{frame}{Conclusions}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.54\linewidth}
+      \begin{itemize}\setlength{\itemsep}{4pt}
+        \item \textbf{A validated reference implementation.}  Every stage is
+              compiled to rotations and CNOTs and checked against exact
+              results at $8$, $16$ and $32$ qubits
+        \item \textbf{Refinement does what it was proposed to do.}  The
+              overlap rises to $0.998$ on the pairing model and above $0.999$
+              on the Hubbard chain with no optimizer; the filter removes the
+              remainder geometrically
+        \item \textbf{It is not the cheapest route in either model.}  On the
+              pairing model an adaptive ansatz is two orders of magnitude
+              cheaper; on the Hubbard chain an unfiltered ramp wins at every
+              target
+        \item \textbf{The gap to the ramp narrows with size}, from
+              $3$--$3.5$ times at $16$ qubits to $1.6$--$1.9$ times at $32$.
+              The coarse eigenstate starts ahead and transports faster, but
+              the cheaper step of the ramp outweighs the advantage
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.42\linewidth}
+      \begin{block}{Results that carry beyond the models}
+        \begin{itemize}\setlength{\itemsep}{1pt}
+          \item A rule for how the shift of the path must scale with size
+                and coupling
+          \item The transport is governed by a symmetry-protected gap, and
+                the coarse state must carry the quantum numbers of the target
+          \item A fixed-step digital filter has an accuracy floor, set by
+                an averaged post-selection map
+          \item Rigorous adiabatic and Trotter conditions overestimate the
+                cost by orders of magnitude
+        \end{itemize}
+      \end{block}
+      \vspace{-3pt}
+      \begin{block}{How to compare routes}
+        By the minimum cost at fixed accuracy per accepted preparation, with
+        the cycles included and every control searched.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 20. Limitations and outlook ─────────────────────────────
+\begin{frame}{Limitations and outlook}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.47\linewidth}
+      \textbf{What bounds the claims}
+      \begin{itemize}\setlength{\itemsep}{3pt}
+        \item Coherent two-qubit gate counts for an ideal device: no noise
+              model enters
+        \item Costs are per accepted preparation.  Variational training, the
+              energy scan and the calibration have no common shot model and
+              are excluded
+        \item The controls $(T,\mubuf,n_s,\delta t,E)$ are calibrated against
+              the exact answer; a device-level protocol is not yet
+              demonstrated
+        \item ADAPT-VQE is trained with exact gradients on symmetry-adapted
+              pools
+        \item Hubbard: the dilute $(2,2)$ sector only; the
+              Hamiltonian-variational ansatz has not been run
+        \item Margins of a finite search in a fixed compilation: the orders
+              of magnitude survive, not the percentages
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.49\linewidth}
+      \textbf{Where the case for refinement must be made}
+      \begin{itemize}\setlength{\itemsep}{3pt}
+        \item Larger systems and stronger coupling, where the coarse
+              eigenstate is clearly better than the mean-field determinant
+        \item A seniority-breaking interaction, which degrades the
+              single-reference variational input
+        \item Refinement at fixed filling, or with $U$ rising with the
+              resolution
+        \item Nucleation against refinement at matched gate count on the
+              Hubbard chain
+              \src{[Sadia \emph{et al.}, arXiv:2609.37527]}
+        \item Optimized, warm-started refinement to cut the $10^{2}$--$10^{3}$
+              Trotter steps
+      \end{itemize}
+      \vspace{0pt}
+      \begin{block}{Toward hardware}
+        Calibration from the energy scan and the acceptance statistics, a
+        matched shot budget, and noisy runs.  The $4\to8$ chain fits current
+        devices in qubit number, but $10^{4}$--$10^{5}$ two-qubit gates call
+        for error correction.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\end{document}
