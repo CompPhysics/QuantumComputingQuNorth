@@ -13,8 +13,11 @@ notebook is assembled here with nbformat.
     python build_notebook_qdk.py              # write PairingQDK.ipynb
     python build_notebook_qdk.py --execute    # ... execute it in place and check it
 
-Requirements: pip install qdk qdk-chemistry pandas nbformat nbconvert ipykernel
-(developed with qdk 1.34.0 and qdk-chemistry 2.3.0), plus pairinglib (../src).
+Requirements: pip install "qdk[ec,azure]" qdk-chemistry pandas nbformat nbconvert ipykernel
+(developed with qdk 1.34.0, qodec 0.2.2 and qdk-chemistry 2.3.0; qdk[ec] needs
+Python >= 3.11), plus pairinglib (../src).  The Q# code is in pairing_model.qs and
+pairing_logical_c4.qs; the notebook writes the QIR files and the qodec for a later
+submission to Azure Quantum into azure_submission/ and submits nothing.
 """
 import re
 import sys
@@ -24,17 +27,18 @@ import nbformat as nbf
 
 HERE = Path(__file__).resolve().parent
 QS = (HERE / "pairing_model.qs").read_text()
+QS_C4 = (HERE / "pairing_logical_c4.qs").read_text()
 OUT = HERE / "PairingQDK.ipynb"
 
 
-def qs_section(name):
+def qs_section(name, source=QS):
     """The Q# source between the marker `// --- [name]` and the next marker."""
-    m = re.search(r"// --- \[%s\] -+\n(.*?)(?=\n// --- \[|\Z)" % name, QS, re.S)
+    m = re.search(r"// --- \[%s\] -+\n(.*?)(?=\n// --- \[|\Z)" % name, source, re.S)
     return m.group(1).strip("\n")
 
 
-def qs_block(name):
-    return "```qsharp\n" + qs_section(name) + "\n```"
+def qs_block(name, source=QS):
+    return "```qsharp\n" + qs_section(name, source) + "\n```"
 
 
 cells = []
@@ -48,7 +52,7 @@ md(r"""
 This notebook implements the simplest case of our pairing-model study, $N=4$ particles on
 $k=4$ doubly degenerate levels (eight qubits), with the Microsoft Quantum Development Kit.
 It was prepared for the workshop *QDK: Tools & Applications* (QuNorth and Microsoft,
-9 December 2026) and has three aims:
+9 December 2026) and has four aims:
 
 1. to express the building blocks of the eigenstate-preparation pipeline of the paper
    (*Resolution refinement followed by the rodeo algorithm: a gate-level benchmark of
@@ -58,17 +62,22 @@ It was prepared for the workshop *QDK: Tools & Applications* (QuNorth and Micros
    QIR, the resource estimator, the neutral-atom device model and noise;
 3. to test how a many-body model that is not a molecule enters **QDK/Chemistry**
    (`qdk-chemistry`): integrals, the complete-active-space solver, the qubit mapping, state
-   preparation, energy estimation and phase estimation.
+   preparation, energy estimation and phase estimation;
+4. to take the first steps towards error-corrected runs in the cloud: the QDK tools for
+   quantum error correction (`qdk.ec` and `qodec`) applied to the reference state of the
+   model, and the programs compiled and stored for submission to Azure Quantum.
 
 The physics is not redefined here.  The reference results come from `pairinglib`, the
 tested package behind the paper, and every Q# block is compared with it, so the QDK
 implementation is an independent second implementation of the same circuits.
 
-**Requirements.**  `pip install qdk qdk-chemistry pandas` (this notebook was developed with
-`qdk` 1.34.0 and `qdk-chemistry` 2.3.0) and `pairinglib` from this repository
+**Requirements.**  `pip install "qdk[ec,azure]" qdk-chemistry pandas` (this notebook was
+developed with `qdk` 1.34.0, `qodec` 0.2.2 and `qdk-chemistry` 2.3.0; the error-correction
+tools need Python 3.11 or later) and `pairinglib` from this repository
 (`pip install -e ..`, or the notebook finds `../src` by itself).  The Q# code is in
-`pairing_model.qs`, next to this notebook; the excerpts shown below are taken from that
-file.  A full run takes a few minutes on a laptop.
+`pairing_model.qs` and `pairing_logical_c4.qs`, next to this notebook; the excerpts shown
+below are taken from these files.  A full run takes a few minutes on a laptop.  Nothing is
+sent to the cloud: the last section only prepares the submission.
 """)
 
 code(r"""
@@ -570,6 +579,244 @@ print("\nTotal error budget 1 %; for each case the entry of the estimator's Pare
 """)
 
 md(r"""
+### The instruction-set view: gate resources in the ISA of `qdk.qre`
+
+The estimator is organized around *instruction set architectures* (ISAs), and the numbers
+above can be taken apart along that structure.  Three objects enter an estimate:
+
+* the **trace** of the application: the sequence of logical instructions the program
+  executes, together with the ISA it *requires*;
+* the **architecture**, which *provides* a physical ISA: each instruction with the qubits
+  it occupies, its duration and its error rate;
+* **ISA transforms**, the error-correcting code and the magic-state factory, which build
+  logical instructions from physical ones.  An *ISA query* such as
+  `SurfaceCode.q() * RoundBasedFactory.q()` enumerates the transforms over their parameters
+  (code distance, distillation pipelines), and a *trace query* does the same for the
+  rewriting of the trace.
+
+An estimate is the match of one transformed trace with one logical ISA; the estimator keeps
+the matches that are optimal in qubits and runtime.
+
+**Gate resources.**  We start with the traces.  With `use_trace_backend=True` the Q# program
+is recorded gate by gate in ISA instructions, without the reduction to rotation counts that
+`logical_counts` makes.  This is a third, independent count of our circuits, next to the
+paper and to the compiled QIR above: CNOT $+\,2\times$RZZ must again give the
+CNOT-equivalents of the paper, and RZ $+$ RZZ the rotation count of `logical_counts`.
+""")
+
+code(r"""
+from qdk.qre import PSSPC, LatticeSurgery, instruction_name
+
+def isa_trace(op, args=()):
+    "The trace of a Q# program: the logical instructions it executes, gate by gate."
+    return QSharpApplication(op, args=args, use_trace_backend=True).get_trace()
+
+def isa_counts(trace):
+    return Counter({instruction_name(i): n for i, n in trace.gate_counts.items()})
+
+trace_rows = [
+    ("pair ansatz (four parameters)",        qdk.code.SampleAnsatz,        (THETA,),       192),
+    ("first-order step of exp(-iH dt)",      qdk.code.CountFirstOrderStep, (),             296),
+    ("controlled first-order step",          qdk.code.CountControlledStep, (),             416),
+    ("coarse term, Gray-code polynomial",    qdk.code.CountCoarseGray,     (),              14),
+    ("refinement T = 30, 80 steps",          qdk.code.CountRefine,         (30.0, 80),   49600),
+] + [(label, op, args, None) for label, (op, args) in programs.items()]
+TRACES = {}
+print(f"{'program':36s} {'qubits':>6} {'H':>6} {'S,S+':>6} {'CNOT':>6} {'RZZ':>5} {'RZ':>5} {'X':>3} {'meas':>5} "
+      f"{'gates':>7} {'depth':>6}   {'CNOT-eq.':>8} {'paper':>6}")
+for label, op, args, paper in trace_rows:
+    trace = TRACES[label] = isa_trace(op, args)
+    c = isa_counts(trace)
+    cnot_eq = c["CNOT"] + 2 * c["RZZ"]
+    print(f"{label:36s} {trace.total_qubits:6d} {c['H']:6d} {c['S'] + c['S_DAG']:6d} {c['CNOT']:6d} {c['RZZ']:5d} {c['RZ']:5d} "
+          f"{c['PAULI_X']:3d} {c['MEAS_RESET_Z']:5d} {trace.num_gates:7d} {trace.depth:6d}   {cnot_eq:8d} {paper if paper else '':>6}")
+    assert sum(c.values()) == trace.num_gates and (paper is None or cnot_eq == paper)
+    assert c["RZ"] + c["RZZ"] == qsharp.logical_counts(op, *args)["rotationCount"]
+""")
+
+md(r"""
+The traces reproduce the counts of the paper once more.  They also show what the two
+complete programs are made of: about $8.5\times10^{3}$ and $5.8\times10^{4}$
+CNOT-equivalents, and Clifford gates (H, S, CNOT) that outnumber the rotations by an order
+of magnitude.
+
+**From the required ISA to a fault-tolerant one.**  As written, the program asks the machine
+for H, S, CNOT, Pauli X, measurement with reset, and arbitrary-angle RZ and RZZ rotations.
+No error-corrected machine offers the rotations directly.  The default trace query applies
+two transforms.  `PSSPC` (Pauli-based computation) absorbs the Clifford gates into
+multi-qubit Pauli measurements and synthesizes each rotation from a fixed number of T
+states; `LatticeSurgery` turns the Pauli measurements into lattice-surgery steps.  After
+them the program requires only two logical instructions: a lattice-surgery step on all
+logical qubits and a supply of T states.  The nine algorithm qubits become 28 logical
+qubits, $2n+\lceil\sqrt{8n}\,\rceil+1$ for the layout of Beverland *et al.*
+(arXiv:2211.07629).
+""")
+
+code(r"""
+plabel = "pair ansatz + 2 rodeo cycles"
+trace = TRACES[plabel]
+n_rotations = isa_counts(trace)["RZ"] + isa_counts(trace)["RZZ"]
+print(f"ISA required by '{plabel}' as written:\n{trace.required_isa.as_frame().sort_index().to_string()}\n")
+for n_t in (16, 20):
+    pbc = PSSPC(num_ts_per_rotation=n_t).transform(trace)          # rotations -> T states, Cliffords absorbed
+    surgery = LatticeSurgery().transform(pbc)                       # Pauli measurements -> lattice-surgery steps
+    steps = isa_counts(surgery)["LATTICE_SURGERY"]
+    t_states = {instruction_name(i): n for i, n in surgery.resource_states.items()}["T"]
+    print(f"{n_t} T states per rotation: {surgery.total_qubits} logical qubits, {steps} lattice-surgery steps, "
+          f"{t_states} T states (= {n_rotations} rotations x {n_t})")
+    assert t_states == n_t * n_rotations and surgery.total_qubits == 28
+print(f"\nISA required after the two transforms:\n{surgery.required_isa.as_frame().to_string()}")
+""")
+
+md(r"""
+**What the machines provide.**  The architecture models list their physical instructions
+with space (qubits), time (ns) and error rate; these tables are the place where the
+parameters of a real device would be entered (a custom model is a subclass of
+`qdk.qre.Architecture` with its own `provided_isa`).  The ISA query then builds the logical
+ISAs.  For the gate-based model, the surface code over its range of distances combined with
+the round-based distillation factories gives more than a thousand candidates, from a T state
+taken almost directly from the hardware to one distilled to an error of $10^{-27}$.
+""")
+
+code(r"""
+gate_based, atoms = machines["gate-based, error 1e-4, 100 ns gates"][0], machines["neutral atoms, low-move surface code"][0]
+print("physical ISA of the neutral-atom model (space in qubits, time in ns):")
+print(atoms.provided_isa(atoms.context()).as_frame().sort_index().to_string())
+frame = gate_based.provided_isa(gate_based.context()).as_frame()
+print(f"\nphysical ISA of the gate-based model: {len(frame)} instructions, among them")
+print(frame.loc[["H", "CNOT", "T", "MEAS_Z"]].to_string())
+
+logical_isas = list((SurfaceCode.q() * RoundBasedFactory.q()).enumerate(gate_based.context()))
+by_space = sorted(logical_isas, key=lambda isa: isa.as_frame().loc["T", "space"])
+print(f"\nSurfaceCode x RoundBasedFactory on the gate-based model: {len(logical_isas)} logical ISAs, each a")
+print("LATTICE_SURGERY instruction at one code distance and a T-state instruction; the smallest, median and largest factory:")
+for isa in (by_space[0], by_space[len(by_space) // 2], by_space[-1]):
+    row = isa.as_frame().loc["T"]
+    print(f"   T state: {int(row['space']):7d} physical qubits, {row['time'] / 1e3:7.1f} us, error {row['error']:.1e}")
+""")
+
+md(r"""
+**The estimate, point by point.**  We now repeat the estimates and keep the complete Pareto
+fronts.  The trace query is widened by a slow-down factor of the logical clock: running the
+algorithm more slowly lets fewer factories deliver the same number of T states, which trades
+runtime for qubits.  For every point the result carries the logical ISA that realizes it: the
+code distance, the split of the physical qubits between computation and factories, the
+number of T states per rotation chosen within the error budget, and the *instruction source
+graph*, which records from which physical instructions each logical instruction was built.
+""")
+
+code(r"""
+import pandas as pd
+from qdk.qre.instruction_ids import T, LATTICE_SURGERY
+from qdk.qre.property_keys import (DISTANCE, CODE_CYCLE_TIME, NUM_TS_PER_ROTATION, LOGICAL_COMPUTE_QUBITS,
+                                   PHYSICAL_COMPUTE_QUBITS, PHYSICAL_FACTORY_QUBITS)
+
+def fmt_time(seconds):
+    return f"{seconds:.2f} s" if seconds < 120 else f"{seconds / 60:.0f} min"
+
+def describe(entry):
+    "One point of a Pareto front: the resources and the logical ISA behind them."
+    code_node, factory = entry.source[LATTICE_SURGERY].instruction, entry.factories[T]
+    return {"qubits": entry.qubits, "runtime": fmt_time(entry.runtime / 1e9), "error": round(entry.error, 4),
+            "logical qubits": entry.properties[LOGICAL_COMPUTE_QUBITS], "distance": code_node.get_property(DISTANCE),
+            "code cycle (us)": code_node.get_property(CODE_CYCLE_TIME) / 1e3,
+            "compute qubits": entry.properties[PHYSICAL_COMPUTE_QUBITS],
+            "factory qubits": entry.properties[PHYSICAL_FACTORY_QUBITS], "factory copies": factory.copies,
+            "T per rotation": entry.properties[NUM_TS_PER_ROTATION], "T states": factory.states,
+            "T error": f"{entry.source[T].instruction.error_rate():.1e}"}
+
+def isa_source(entry):
+    "The instruction source graph of an estimate, without the parameter lists of the models."
+    lines = []
+    for line in str(entry.source).splitlines():
+        head, _, transform = line.partition(" @ ")
+        d = re.search(r"distance=(\d+)", transform)
+        lines.append(f"   {head} @ {transform.split('(')[0]}" + (f"(distance={d.group(1)})" if d else ""))
+    return "\n".join(lines)
+
+trace_query = PSSPC.q() * LatticeSurgery.q(slow_down_factor=[1.0, 1.5, 2.0, 3.0, 4.0])
+frontiers = {}
+for plabel, (op, args) in programs.items():
+    for mlabel, (arch, isa_query) in machines.items():
+        app = QSharpApplication(op, args=args)
+        table = estimate(app, arch, isa_query, trace_query, max_error=0.01)
+        frontiers[(plabel, mlabel)] = sorted(table, key=lambda entry: entry.qubits)
+        # without the slow-down the cheapest point is the entry of the table above
+        fastest = min(estimate(app, arch, isa_query, max_error=0.01), key=lambda entry: entry.qubits)
+        assert fastest.qubits == estimates[(plabel, mlabel)][0] and abs(fastest.runtime / 1e9 - estimates[(plabel, mlabel)][1]) < 1e-6
+        print(f"\n{plabel} | {mlabel}")
+        print(f"{table.stats.num_isas} ISAs x {table.stats.num_traces} traces, {table.stats.successful_estimates} "
+              f"within the error budget, {len(table)} on the Pareto front:")
+        print(pd.DataFrame([describe(entry) for entry in frontiers[(plabel, mlabel)]]).to_string(index=False))
+
+entry = frontiers[("pair ansatz + 2 rodeo cycles", "neutral atoms, low-move surface code")][0]
+print(f"\ninstruction source graph of the neutral-atom estimate ({entry.qubits} qubits):\n{isa_source(entry)}")
+""")
+
+md(r"""
+Three observations on these tables.
+
+* *The factories set the size.*  With the round-based distillation factories, the
+  production of T states takes 30 to 91 per cent of the physical qubits along the gate-based
+  front of the ansatz program, and 63 to 93 per cent for the refinement program.  The
+  computation itself occupies 28 logical qubits at distance 7 to 11, at most 6748 physical
+  qubits.  Our circuits contain no Toffoli gates: every T state is spent on the synthesis
+  of an arbitrary-angle rotation, 15 to 17 of them per rotation.
+* *Time can be traded for qubits.*  Slowing the logical clock by a factor of four halves the
+  qubit count of the ansatz program on the gate-based model, and reduces the refinement
+  program from about 29 000 to about 12 000 qubits at three times the runtime.
+* *The neutral-atom estimates are limited by the code cycle*, about a millisecond with atom
+  transport against a microsecond for the gate-based model.  One factory then keeps up with
+  the computation, and the fronts shrink to one or two points.
+
+The ISA query is the place to exchange the error-correction ingredients.  As an example we
+replace the round-based factory by the two other T-state models of the estimator, the
+distillation factories of Litinski (`Litinski19Factory`) and magic-state cultivation
+(`GSJ24Factory`), for the ansatz program on both machines.
+""")
+
+code(r"""
+from qdk.qre.models import Litinski19Factory, GSJ24Factory
+
+factory_models = {"round-based distillation": RoundBasedFactory, "Litinski distillation": Litinski19Factory,
+                  "magic-state cultivation": GSJ24Factory}
+plabel = "pair ansatz + 2 rodeo cycles"
+op, args = programs[plabel]
+alternatives = {}
+print(f"{plabel}: the point with the fewest qubits for three T-state models\n")
+print(f"{'hardware model':38s} {'T states from':26s} {'physical qubits':>15} {'in factories':>13} {'runtime':>10}")
+for mlabel, code_model in [("gate-based, error 1e-4, 100 ns gates", SurfaceCode), ("neutral atoms, low-move surface code", SurfaceCodeLowMove)]:
+    arch = machines[mlabel][0]
+    for flabel, factory_model in factory_models.items():
+        table = estimate(QSharpApplication(op, args=args), arch, code_model.q() * factory_model.q(), max_error=0.01)
+        best = alternatives[(mlabel, flabel)] = min(table, key=lambda entry: entry.qubits)
+        print(f"{mlabel:38s} {flabel:26s} {best.qubits:15d} {best.properties[PHYSICAL_FACTORY_QUBITS]:13d} {fmt_time(best.runtime / 1e9):>10}")
+    assert alternatives[(mlabel, "round-based distillation")].qubits == estimates[(plabel, mlabel)][0]
+
+fig, ax = plt.subplots(figsize=(7.6, 4.4))
+styles = {"gate-based, error 1e-4, 100 ns gates": "o-", "neutral atoms, low-move surface code": "s-"}
+for i, ((pl_, ml_), front) in enumerate(frontiers.items()):
+    ax.plot([e.runtime / 1e9 for e in front], [e.qubits for e in front], styles[ml_], color=f"C{i // 2}", ms=5, lw=1,
+            mfc="none" if "neutral" in ml_ else None, label=f"{pl_.split(' + ')[0]}, {ml_.split(',')[0]}")
+for (ml_, fl_), e in alternatives.items():
+    if fl_ == "magic-state cultivation":
+        ax.plot(e.runtime / 1e9, e.qubits, "*", color="C3", ms=11, label="pair ansatz, cultivated T states" if "gate" in ml_ else None)
+ax.set_xscale("log"); ax.set_yscale("log")
+ax.set_xlabel("runtime (s)"); ax.set_ylabel("physical qubits")
+ax.set_title("Pareto fronts of the resource estimates (two rodeo cycles, error budget 1 %)", fontsize=10)
+ax.legend(fontsize=8); ax.grid(alpha=0.3, which="both")
+plt.tight_layout(); plt.show()
+""")
+
+md(r"""
+With cultivated T states the gate-based estimate of the ansatz program falls from about
+12 000 to about 3000 physical qubits, almost all of them in the 28 logical qubits of the
+computation.  The estimates therefore depend more on how T states are produced, and on how
+many of them a small-angle rotation costs, than on the size of our register.  This is the
+quantitative form of point 4 of the discussion list in the summary.  All numbers are for
+the models as shipped with `qdk` and their default parameters; they illustrate the method on
+our circuits and are not statements about a specific device.
+
 ### The neutral-atom device model
 
 `qdk.simulation.NeutralAtomDevice` compiles QIR to the native gates of a zoned neutral-atom
@@ -798,7 +1045,445 @@ assert abs(result.raw_energy - E0) < 2 * np.pi / (t_evolve * 2 ** bits)
 
 # ---------------------------------------------------------------------------
 md(r"""
-## 8&nbsp; Summary
+## 8&nbsp; Quantum error correction with the QDK
+
+The resource estimates of section 6 assume surface codes of distance 7 to 15, far beyond
+what can be run today.  The error-correction tools of the QDK start at the other end, with
+small codes that can be executed now.  Their central object is the **qodec** (package
+`qodec`): the formal description of an executable protocol.  It contains a code, a *logical
+instruction set*, and for every logical instruction a *gadget*, the physical circuit that
+implements it, with the parity checks and readout equations that belong to it.  The module
+`qdk.ec` analyzes codes and gadgets and audits a qodec, and
+`qdk.simulation.run_qir(..., qodec=...)` runs a logical program through the protocol, with
+noise and a decoder.  In the language of section 6 a qodec is a logical ISA together with
+its implementation.
+
+**The code.**  We use the smallest one, the $[[4,2,2]]$ code C4: four physical qubits, two
+logical qubits, distance two.  It detects every single-qubit error and corrects none.  It
+fits the pairing model in a specific way: one block holds the two spin states of one level
+$p$.  With that assignment the product of the two logical $X$ operators, the physical
+operator $X_1X_2$ of weight two, creates or removes the pair of the level, and the product
+of the two logical $Z$ operators, $Z_1Z_2$, is the seniority parity of the level.  A model
+with $k$ levels uses $k$ blocks: $4k$ data qubits instead of $2k$.
+""")
+
+code(r"""
+import qodec
+from qdk import ec
+
+c4 = qodec.Code(
+    "C4",
+    stabilizers=["X_0 X_1 X_2 X_3", "Z_0 Z_1 Z_2 Z_3"],
+    x=["X_0 X_1", "X_0 X_2"],            # logical X of (p, up) and of (p, down)
+    z=["Z_0 Z_2", "Z_0 Z_1"],            # logical Z of (p, up) and of (p, down)
+)
+profile = ec.CodeProfile(c4)
+distance = profile.distance()
+print(f"qodec {version('qodec')}:  C4 is a [[{profile.length}, {profile.logical_qubit_count}, {distance.value}]] code;  "
+      f"stabilizers {profile.stabilizers}, logical X {profile.x}, logical Z {profile.z}")
+print(f"an undetected error of minimal weight: {distance.witness.product} (syndrome {sorted(profile.syndrome_of(distance.witness.product))})")
+for label, operator in [("pair creation / removal", "X_1 X_2"), ("seniority parity", "Z_1 Z_2"), ("a single bit flip", "X_0"), ("a single phase flip", "Z_3")]:
+    pauli = ec.Pauli(operator)
+    effect = f"logical operator {profile.logical_effect_of(pauli)}" if profile.is_logical(pauli) else \
+             f"detected, syndrome {sorted(profile.syndrome_of(pauli))}"
+    print(f"   {operator:8s} {label:24s} {effect}")
+assert distance.value == 2 and str(profile.logical_effect_of(ec.Pauli("X_1 X_2"))) == "XX"
+""")
+
+md(r"""
+**A baseline protocol.**  `ec.build_qodec` builds a two-layer qodec from the code: the
+logical C4 instructions on top, physical operations (reset, H, CX, CZ, measurement) below.
+The builder tries seven logical instructions and verifies the action of every gadget.  For
+C4 it omits the transversal Hadamard, which in this code also exchanges the two logical
+qubits and therefore does not match the declared instruction; with `strict=False` the
+remaining six are kept.  `ec.audit` checks that all circuits, checks and readout equations
+are consistent.  The audit says nothing about faults.  That is the task of the *gadget
+distance*: the smallest number of circuit faults that changes the logical action while
+every check stays silent.
+""")
+
+code(r"""
+def gadget_distances(protocol):
+    return {name: ec.GadgetProfile(gadget).distance().value for name, gadget in sorted(protocol.layers[0].gadgets.items())}
+
+baseline = ec.build_qodec(c4, strategy="bare-css/v1", strict=False)
+print("logical instructions :", ", ".join(baseline.layers[0].instruction_set.instructions))
+print("physical instructions:", ", ".join(baseline.layers[1].instruction_set.instructions))
+print("omitted by the builder:", ", ".join(baseline.metadata["qdk.ec"]["build"]["omitted"]))
+print(ec.audit(baseline))
+print("gadget distances:", gadget_distances(baseline))
+""")
+
+md(r"""
+The measurements and the transversal CNOT have distance two, but the preparations and the
+stabilizer measurement have distance one: a single fault on an ancilla spreads to two data
+qubits and goes unnoticed.  We make two changes.
+
+1. *Distance two for every gadget.*  We take the circuits of the QDK walkthrough for this
+   code (`samples/notebooks/qdk_ec` in the `microsoft/qdk` repository): Reichardt's
+   stabilizer measurement (arXiv:1804.06995), in which the two ancillas check each other,
+   and an encoding circuit with one flag qubit for the preparations.  The flag is returned
+   to the program, and a raised flag means that the shot is rejected.
+2. *The pair operator.*  We add the logical instruction `x_all`, the Pauli $X$ on both
+   logical qubits, with the gadget $X_1X_2$, and the physical $X$ instruction it needs.
+   Instruction and gadget are added to the YAML representation of the qodec, its exchange
+   format.
+
+`ec.filled` derives the parity checks of the changed gadgets, `ec.audit` verifies the
+result, and `GadgetProfile` compares the action computed from each circuit with the
+declared one.  The finished qodec is saved for later use.
+""")
+
+code(r"""
+def with_pair_operator(protocol):
+    "Add the logical instruction x_all (X on both logical qubits) and a physical X to a C4 qodec."
+    text = protocol.dumps()
+    anchors = ("  - mnemonic: cx_all\n", "  - mnemonic: M\n", "      syndrome: syndrome.gadget.yaml\n")
+    assert all(text.count(anchor) == 1 for anchor in anchors)
+    text = text.replace(anchors[0], '''  - mnemonic: x_all
+    description: Pauli X on both logical qubits, the pair creation or removal of a level.
+    in: [C4]
+    out: [C4]
+    action:
+    - pauli: X_0 X_1
+''' + anchors[0])
+    text = text.replace(anchors[1], '''  - mnemonic: X
+    description: Pauli X.
+    in: [qubit]
+    out: [qubit]
+    action:
+    - pauli: X_0
+''' + anchors[1])
+    text = text.replace(anchors[2], anchors[2] + "      x_all: x_all.gadget.yaml\n")
+    text += '''---
+x_all.gadget.yaml:
+  implements: C4.isa.yaml#x_all
+  circuit:
+    instruction_set: stim.isa.yaml
+    source: |
+      X 1 2
+    format: stim
+  in:
+  - C4: [0, 1, 2, 3]
+  out:
+  - C4: [0, 1, 2, 3]
+'''
+    return qodec.Qodec.loads(text)
+
+protocol = with_pair_operator(baseline)
+gadgets = protocol.layers[0].gadgets
+
+# Reichardt's stabilizer measurement: eight CNOTs, two ancillas (qubits 4 and 5) that check each other
+gadgets["syndrome"].circuit.source = "R 4 5\nH 4\nCX 4 0\nCX 2 5\nCX 0 5\nCX 1 5\nCX 4 2\nCX 4 3\nCX 4 1\nCX 3 5\nH 4\nM 4 5\n"
+gadgets["syndrome"] = ec.filled(gadgets["syndrome"])
+
+# encoding circuit with one flag qubit (qubit 4) for |00> and |++>
+flagged_preparation = "R 0 1 2 3 4\nH 0\nCX 0 4\nCX 0 1\nCX 0 2\nCX 0 3\nCX 0 4\n"
+for name, suffix in {"prepare_z_all": "M 4\n", "prepare_x_all": "H 0 1 2 3\nM 4\n"}.items():
+    gadget = gadgets[name]
+    gadget.implements.flags = ["reject"]
+    gadget.circuit.source = flagged_preparation + suffix
+    gadget.readouts = [{"reject": ["circuit.readouts[0]"]}]
+    gadgets[name] = ec.filled(gadget)
+
+protocol = ec.filled(protocol)                        # the checks of the new x_all gadget
+protocol.name = "C4-pairing"
+protocol.description = ("C4, one block per level of the pairing model: bare-css/v1 with self-checking stabilizer "
+                        "measurement, flagged preparations and the pair operator x_all.")
+report = ec.audit(protocol)
+print(report)
+assert not report.errors and not report.warnings
+
+pair_gadget = ec.GadgetProfile(protocol.layers[0].gadgets["x_all"])
+assert pair_gadget.action.is_equivalent_to(pair_gadget.objective)
+print("x_all: the circuit 'X 1 2' acts on the logical operators as", str(pair_gadget.action).replace("mapping:\n", "").replace("\n", ","))
+distances = gadget_distances(protocol)
+print("gadget distances:", distances)
+assert set(distances.values()) == {2}
+
+QODEC_DIR = Path("azure_submission") / "c4_pairing_qodec"
+QODEC_DIR.mkdir(parents=True, exist_ok=True)
+saved = protocol.save(str(QODEC_DIR), single_file=True)
+assert qodec.Qodec.load(saved) == protocol
+print(f"saved and reloaded: {saved} ({Path(saved).stat().st_size} bytes)")
+""")
+
+md(r"""
+**A logical program.**  A logical program is written in Q# like any other, with one
+difference: its operations are the logical instructions of the qodec, declared as
+intrinsics without a body, and one Q# `Qubit` stands for one block.  The file
+`pairing_logical_c4.qs` contains the declarations and a first program for our model, the
+Hartree-Fock determinant: every level is prepared empty, the pair operator fills the two
+lowest levels, one round of stabilizer measurements follows, and all occupation numbers are
+read out.
+""" + "\n" + qs_block("programs", QS_C4) + r"""
+
+The program is compiled to QIR with the adaptive target profile, in an interpreter context
+of its own, and `run_qir` expands each call into its gadget.  For comparison we use the
+same state on eight unencoded qubits (`SampleHF` of `pairing_model.qs`).
+""")
+
+code(r"""
+from qdk import TargetProfile
+from qdk.simulation import run_qir, NoiseConfig, decoders
+
+adaptive = qdk.Context(target_profile=TargetProfile.Adaptive_RI)      # mid-circuit measurement and reset
+adaptive.eval(QS_SOURCE)
+logical = qdk.Context(target_profile=TargetProfile.Adaptive_RI)       # the logical C4 instructions
+logical.eval(Path("pairing_logical_c4.qs").read_text())
+
+encoded_hf = logical.compile(logical.code.EncodedHF, K, N // 2, 1)
+physical_hf = adaptive.compile(adaptive.code.SampleHF)
+calls = Counter(re.findall(r"call \w+ @(\w+)\(", str(encoded_hf)))
+print("logical calls of EncodedHF:", ", ".join(f"{calls[name]} {name}" for name in ("prepare_z_all", "x_all", "syndrome", "measure_z_all")))
+
+def physical_operations(source):
+    "Number of physical operations of a gadget circuit (a two-qubit gate counts once)."
+    return sum(len(targets) // 2 if name in ("CX", "CZ") else len(targets)
+               for name, *targets in (line.split() for line in source.strip().splitlines()))
+
+n_ops = sum(calls[name] * physical_operations(gadget.circuit.source) for name, gadget in protocol.layers[0].gadgets.items())
+n_ops_unencoded = len(re.findall(r"call void @__quantum__qis__\w+\(", str(physical_hf)))
+print(f"physical operations: {n_ops} in the encoded program (four data qubits per level plus one or two ancillas per gadget), "
+      f"{n_ops_unencoded} in the unencoded one")
+
+ONE = qsharp.Result.One
+HF_BITS = [1] * N + [0] * (2 * K - N)
+shots = 200
+noiseless = run_qir(str(encoded_hf), qodec=protocol, shots=shots, seed=1, type="stabilizer")
+assert len(noiseless) == shots and all([int(r == ONE) for r in occ] == HF_BITS and ONE not in flags for flags, occ in noiseless)
+print(f"without noise: {shots} of {shots} shots return the Hartree-Fock determinant", "".join(map(str, HF_BITS)), "and no flag")
+""")
+
+md(r"""
+**Noise.**  We now add circuit noise of strength $p$: a depolarizing error after every H, CX
+and X gate, and a bit flip after every reset.  The same model is applied to the unencoded
+program.  Four ways of reading the result are compared:
+
+* *unencoded*: the fraction of shots that do not return the determinant;
+* *unencoded, symmetry filter*: only shots with $N=4$ and seniority zero are kept, the
+  post-selection we already used in section 6;
+* *encoded, error detection*: the frame decoder of `qdk.simulation.decoders` infers no
+  faults, so a shot in which any parity check fires is inconsistent and is discarded, as is
+  a shot with a raised preparation flag;
+* *encoded, default decoder*: the built-in decoder applies a minimum-weight correction for
+  every syndrome.
+""")
+
+code(r"""
+def noise_model(p):
+    noise = NoiseConfig()
+    for gate in (noise.h, noise.cx, noise.x):
+        gate.set_depolarizing(p)
+    noise.mresetz.x = p                                # a bit flip after reset (and after measurement, where it is harmless)
+    return noise
+
+def as_bits(results):
+    return [int(r == ONE) for r in results]
+
+def encoded_run(p, decoder, shots, seed):
+    "Accepted shots of the encoded program: no failed decoding and no raised preparation flag."
+    runs = run_qir(str(encoded_hf), qodec=protocol, shots=shots, seed=seed, noise=noise_model(p), type="stabilizer",
+                   decoder=decoder, on_shot_failure="discard")
+    return [as_bits(occ) for flags, occ in runs if ONE not in flags]
+
+noise_strengths, shots = [1e-3, 3e-3, 1e-2, 3e-2], 10000
+sweep, t0 = [], time.time()
+for p in noise_strengths:
+    unencoded = [as_bits(shot) for shot in run_qir(str(physical_hf), shots=shots, seed=11, noise=noise_model(p), type="stabilizer")]
+    filtered = [bits for bits in unencoded if seniority_zero(bits)]
+    detected = encoded_run(p, decoders.prepare_frame_decoder, shots, 11)
+    corrected = encoded_run(p, None, shots, 11)
+    wrong = lambda runs: sum(bits != HF_BITS for bits in runs)
+    sweep.append({"p": p, "unencoded": (wrong(unencoded), shots), "symmetry filter": (wrong(filtered), len(filtered)),
+                  "detection": (wrong(detected), len(detected)), "default decoder": (wrong(corrected), len(corrected)),
+                  "detection + symmetry filter": (wrong([b for b in detected if seniority_zero(b)]), sum(map(seniority_zero, detected)))})
+
+columns = ["unencoded", "symmetry filter", "detection", "detection + symmetry filter", "default decoder"]
+print(f"{shots} shots per point ({time.time() - t0:.0f} s); entries: wrong determinants / accepted shots\n")
+print(f"{'p':>6}   " + "".join(f"{c:>30s}" for c in columns))
+for row in sweep:
+    print(f"{row['p']:6.0e}   " + "".join(f"{f'{row[c][0]} / {row[c][1]}':>30s}" for c in columns))
+print("\nfraction of shots kept:")
+for row in sweep:
+    print(f"{row['p']:6.0e}   " + "".join(f"{row[c][1] / shots:>30.3f}" for c in columns))
+
+fig, axes = plt.subplots(1, 2, figsize=(9.6, 3.9))
+P = np.array(noise_strengths)
+for c, style in zip(columns, ["k^-", "C2D-", "C0o-", "C0o:", "C3s-"]):
+    wrong, kept = np.array([row[c][0] for row in sweep]), np.array([row[c][1] for row in sweep])
+    rate = np.where(wrong > 0, wrong, 1) / kept                  # no event observed: the bound 1 / accepted shots
+    seen = wrong > 0
+    axes[0].loglog(P, rate, style, lw=1, ms=5, mfc="none", label=c)
+    axes[0].loglog(P[seen], rate[seen], style[:-1], ms=5)        # filled symbols where events were observed
+    axes[1].semilogx(P, kept / shots, style, lw=1, ms=5, label=c)
+axes[0].loglog(P, P, "--", color="gray", lw=0.8)
+axes[0].text(P[0] * 1.15, P[0] * 1.5, "$p$", color="gray", fontsize=9)
+axes[0].set_xlabel("physical error rate $p$"); axes[0].set_ylabel("probability of a wrong determinant")
+axes[0].set_title("Hartree-Fock determinant: error among accepted shots", fontsize=10)
+axes[0].grid(alpha=0.3, which="both")
+axes[1].set_xlabel("physical error rate $p$"); axes[1].set_ylabel("fraction of shots kept")
+axes[1].set_title("Cost of the post-selection", fontsize=10); axes[1].grid(alpha=0.3, which="both")
+axes[1].legend(fontsize=8, loc="lower left")
+plt.tight_layout(); plt.show()
+print("Open symbols: no wrong determinant observed, the point is the bound 1 / (accepted shots).")
+""")
+
+md(r"""
+What this first experiment shows:
+
+* *Detection works as a distance-two code should.*  Among the accepted shots the error of
+  the encoded determinant is well below the unencoded one, by an order of magnitude or more
+  up to $p=10^{-2}$, at the price of discarding the shots in which a check fired.  The
+  encoded circuit has 124 physical operations against 20, and the discarded fraction grows
+  accordingly.
+* *A distance-two code must not be asked to correct.*  With the default decoder a detected
+  fault is answered by a guess, and the result is worse than without encoding.
+* *For this state the symmetries of the model are the stronger filter.*  The determinant is
+  a computational-basis state, and particle number together with seniority detects every
+  pattern of fewer than four bit flips at no cost in qubits.  The encoding becomes
+  necessary where the symmetry filter is blind: for phase errors, which do not change the
+  determinant but corrupt the superpositions created by the ansatz, the refinement and the
+  controlled evolution.  The two filters combine: in this run every wrong determinant that
+  passed the code was removed by the symmetry filter.
+
+**What is missing for the complete pipeline.**  The logical instruction set of this qodec
+is Clifford: preparations, measurements, the pair operator and a block-wise CNOT.  Our
+circuits require H, S and CNOT on individual logical qubits and, above all, arbitrary-angle
+rotations (section 6).  The `qodec` data model can declare a rotation as an instruction;
+what a baseline protocol does not provide is a fault-tolerant gadget for it, be it
+magic-state injection or, for a distance-two code, a physical rotation about a logical
+Pauli operator, which preserves the code space.  In this encoding the Pauli strings of the
+pair hopping and of the pair ansatz have physical weight four to six, against four without
+encoding, because $X_1X_2$ and $Z_1Z_2$ act on whole levels.  This is the next step, and a
+question for the QDK team.
+""")
+
+code(r"""
+provided = list(protocol.layers[0].instruction_set.instructions)
+required = sorted(isa_counts(TRACES["pair ansatz (four parameters)"]))
+print("logical instructions of the C4 qodec     :", ", ".join(provided))
+print("instructions required by the pair ansatz :", ", ".join(required))
+print("action classes of the qodec data model   :", ", ".join(qodec.actions.__all__))
+""")
+
+# ---------------------------------------------------------------------------
+md(r"""
+## 9&nbsp; Towards Azure Quantum
+
+A job for Azure Quantum is a QIR program compiled for the target profile of the chosen
+target, sent with `qdk.azure.Workspace`.  We prepare three programs, in the order in which
+they can be run:
+
+1. the **pair ansatz**, measured in the computational basis: base profile, eight qubits,
+   192 CNOT-equivalents.  It is the least demanding of the three and needs no mid-circuit
+   measurement;
+2. the **Hartree-Fock determinant with one rodeo cycle** of one product-formula step,
+   $t=\delta t=0.25$: adaptive profile, because the ancilla is measured in mid-circuit; nine
+   qubits and 832 CNOTs.  Longer cycles follow by changing the arguments;
+3. the **encoded Hartree-Fock determinant** of section 8: a logical program whose calls are
+   the instructions of our C4 qodec.  It can be run by a service that accepts the program
+   together with the protocol, or implements the same logical instructions; the saved qodec
+   is the specification.
+
+Each file is validated before it is stored: the gate counts of the QIR are compared with
+the trace of section 6, and the file itself is executed on the local simulator and compared
+with the exact result.  What is stored is what was tested.
+""")
+
+code(r"""
+from qdk.qre.application import QIRApplication
+
+SUBMISSION_DIR = Path("azure_submission")
+SUBMISSION_DIR.mkdir(exist_ok=True)
+SUBMISSIONS = {
+    "pair-ansatz":        {"program": base.compile(base.code.SampleAnsatz, THETA), "profile": "Base",
+                           "file": "pair_ansatz.base.ll"},
+    "hf-one-rodeo-cycle": {"program": adaptive.compile(adaptive.code.HFAndFilter, [DT], float(E0), DT, G), "profile": "Adaptive_RI",
+                           "file": "hf_one_rodeo_cycle.adaptive_ri.ll"},
+    "encoded-hf-c4":      {"program": encoded_hf, "profile": "Adaptive_RI + C4 qodec",
+                           "file": "encoded_hf_c4.adaptive_ri.ll"},
+}
+print(f"{'job':20s} {'target profile':24s} {'qubits':>6} {'results':>7}   {'calls in the QIR':58s} file")
+for name, job in SUBMISSIONS.items():
+    qir = str(job["program"])
+    (SUBMISSION_DIR / job["file"]).write_text(qir)
+    job["qubits"], job["results"] = (int(re.search(rf'"required_num_{what}"="(\d+)"', qir).group(1)) for what in ("qubits", "results"))
+    job["calls"] = Counter(re.findall(r"call \w+ @(?:__quantum__qis__)?(\w+?)(?:__body|__adj)?\(", qir))
+    for runtime_call in [c for c in job["calls"] if c.startswith("__quantum__rt")]:
+        del job["calls"][runtime_call]
+    summary = ", ".join(f"{n} {c}" for c, n in job["calls"].most_common())
+    print(f"{name:20s} {job['profile']:24s} {job['qubits']:6d} {job['results']:7d}   {summary:58s} {SUBMISSION_DIR / job['file']}")
+print("(in the encoded program a qubit is a C4 block: four levels, sixteen data qubits)")
+
+# 1. the gate counts of the stored QIR are those of the traces of section 6
+c = isa_counts(QIRApplication(str(SUBMISSIONS["pair-ansatz"]["program"])).get_trace())
+assert all(c[g] == isa_counts(TRACES["pair ansatz (four parameters)"])[g] for g in ("H", "S", "S_DAG", "CNOT", "RZZ", "PAULI_X"))
+assert c["CNOT"] + 2 * c["RZZ"] == 192
+c = isa_counts(QIRApplication(str(SUBMISSIONS["hf-one-rodeo-cycle"]["program"])).get_trace())
+assert c["CNOT"] == 2 * 416                             # one second-order step = two controlled first-order steps
+print(f"\ngate counts: pair ansatz 192 CNOT-equivalents, one rodeo cycle {c['CNOT']} CNOT and {c['RZ']} RZ")
+
+# 2. the stored files, executed on the local simulator
+shots = 4000
+samples = run_qir((SUBMISSION_DIR / "pair_ansatz.base.ll").read_text(), shots=shots, seed=5, type="cpu")
+p_hf_sampled = sum(as_bits(shot) == HF_BITS for shot in samples) / shots
+p_hf_exact = abs(psi_ansatz[states.index(int("".join(map(str, HF_BITS)), 2))]) ** 2
+in_sector = sum(seniority_zero(as_bits(shot)) for shot in samples) / shots
+print(f"pair_ansatz.base.ll, {shots} shots: weight of the Hartree-Fock determinant {p_hf_sampled:.3f} "
+      f"(ansatz {p_hf_exact:.3f}), seniority-zero fraction {in_sector:.3f}")
+assert abs(p_hf_sampled - p_hf_exact) < 4 * np.sqrt(p_hf_exact * (1 - p_hf_exact) / shots) and in_sector == 1.0
+
+samples = run_qir((SUBMISSION_DIR / "hf_one_rodeo_cycle.adaptive_ri.ll").read_text(), shots=shots, seed=5, type="cpu")
+accepted = sum(shot[0] == qsharp.Result.Zero for shot in samples) / shots
+_, A_one = pl.rodeo_track_U(hf.astype(complex), Ufun, [DT], E0, GS)
+print(f"hf_one_rodeo_cycle.adaptive_ri.ll, {shots} shots: acceptance {accepted:.3f} (exact {A_one[-1]:.3f})")
+assert abs(accepted - A_one[-1]) < 4 * np.sqrt(A_one[-1] * (1 - A_one[-1]) / shots)
+
+samples = run_qir((SUBMISSION_DIR / "encoded_hf_c4.adaptive_ri.ll").read_text(), qodec=qodec.Qodec.load(saved), shots=200, seed=5, type="stabilizer")
+assert all(as_bits(occ) == HF_BITS for _, occ in samples)
+print(f"encoded_hf_c4.adaptive_ri.ll with the saved qodec, 200 shots: all return the Hartree-Fock determinant")
+""")
+
+md(r"""
+**Submission.**  The cell below connects to an Azure Quantum workspace and lists its
+targets; with `SUBMIT = True` it sends one of the prepared programs.  It reads the
+workspace from the environment and does nothing when no workspace is configured, which is
+the state in which this notebook was built: **no job has been submitted from it.**  Before
+the first submission one has to choose a target whose QIR profile matches the program (the
+base profile for the pair ansatz, an adaptive profile for the rodeo cycle), and check the
+price of the job, which depends on the provider and on the number of shots and gates.
+Authentication is that of the Azure SDK (`az login`, or a connection string passed to
+`Workspace.from_connection_string`).
+""")
+
+code(r"""
+RESOURCE_ID = os.environ.get("AZURE_QUANTUM_RESOURCE_ID", "")      # /subscriptions/.../Workspaces/<name>, from the Azure portal
+TARGET_NAME = os.environ.get("AZURE_QUANTUM_TARGET", "")           # one of the target names listed below
+JOB, SHOTS = "pair-ansatz", 1000                                   # a key of SUBMISSIONS
+SUBMIT = False                                                     # set to True to send the job; it may be billed
+
+if not RESOURCE_ID:
+    print("No workspace configured (AZURE_QUANTUM_RESOURCE_ID is not set): nothing was sent.")
+    print(f"Prepared in {SUBMISSION_DIR}/:", ", ".join(job["file"] for job in SUBMISSIONS.values()), "and", Path(saved).relative_to(SUBMISSION_DIR))
+else:
+    from qdk.azure import Workspace
+    workspace = Workspace(resource_id=RESOURCE_ID)
+    print("targets of the workspace:")
+    for target in workspace.get_targets():
+        print(f"   {target.name:36s} {getattr(target, 'current_availability', '')}")
+    if SUBMIT and TARGET_NAME:
+        job = SUBMISSIONS[JOB]
+        azure_job = workspace.get_targets(TARGET_NAME).submit(job["program"], f"pairing-{JOB}", shots=SHOTS)
+        print(f"submitted {JOB} ({job['profile']} profile, {job['qubits']} qubits) to {TARGET_NAME}: job id {azure_job.id}")
+        # azure_job.wait_until_completed(); results = azure_job.get_results()
+    else:
+        print("SUBMIT is False or AZURE_QUANTUM_TARGET is not set: nothing was sent.")
+""")
+
+# ---------------------------------------------------------------------------
+md(r"""
+## 10&nbsp; Summary
 
 **What was checked** (QDK against `pairinglib` and the paper, $N=4$, $k=4$, $g=1$):
 
@@ -810,10 +1495,16 @@ md(r"""
 | rodeo cycles | infidelity after each accepted cycle; acceptance from shots | agree to all digits; within the binomial error | `pairinglib` |
 | compiled QIR | CNOT-equivalents: ansatz, step, controlled step, coarse term, refinement | $192$, $296$, $416$, $14$, $26\,660$ and $49\,600$ | the counts of the paper |
 | QDK/Chemistry | complete-active-space energy; paired block of the qubit operator | $0.6355484736$; identical | exact diagonalization |
+| ISA traces of `qdk.qre` | CNOT-equivalents and rotation counts, gate by gate | the same six numbers; rotations as in `logical_counts` | the counts of the paper |
+| C4 qodec | audit; gadget distances; encoded Hartree-Fock determinant without noise | no errors or warnings; all equal to 2; every shot correct | the determinant |
+| files for Azure Quantum | gate counts of the stored QIR; the files run on the local simulator | $192$ and $832$; within the binomial error | traces of section 6; `pairinglib` |
 
 **What the QDK added** to what the paper has: compiled QIR for a target profile, logical
-counts and physical resource estimates for two hardware models, native-gate compilation and
-sampling on the neutral-atom device model, and a first noisy run of the filter.
+counts and physical resource estimates for two hardware models, resolved into instruction
+sets (the gate content of the traces, the T states per rotation, the code distances and the
+share of the factories), native-gate compilation and sampling on the neutral-atom device
+model, a first noisy run of the filter, an error-detecting protocol for the reference state
+with one C4 block per level, and three validated QIR programs ready for Azure Quantum.
 
 **Points for the discussion with the QDK team**
 
@@ -830,15 +1521,22 @@ sampling on the neutral-atom device model, and a first noisy run of the filter.
    for every attempt and discards runs on an ancilla outcome.  How should such a program be
    handed to the resource estimator (expected cost per accepted run) and to a device?
 4. *Arbitrary-angle rotations.*  Our circuits are dominated by small-angle rotations
-   ($10^{4}$ for the refinement).  What is the recommended treatment on the logical level
-   for the neutral-atom architecture?
+   ($10^{4}$ for the refinement), and in the estimates of section 6 every T state is spent
+   on their synthesis, 15 to 17 per rotation.  What is the recommended treatment on the
+   logical level for the neutral-atom architecture?
 5. *Noise.*  Which noise model of the QDK is closest to the Magne machine, so that the
    acceptance statistics above can be turned into a prediction?
+6. *Rotations in a qodec.*  The baseline protocols are Clifford.  How should a rotation
+   about a logical Pauli operator be added to a qodec (instruction, gadget, audit and
+   decoding), and which codes and logical instructions will a logical-qubit service accept:
+   a qodec supplied by the user, or a fixed logical instruction set?
 
 **Next steps on our side:** the larger pairing case (four pairs on eight levels, sixteen
 qubits), the Hubbard chain (QDK/Chemistry has Hubbard builders), the energy scan and the
-calibration of the refinement controls as a device-level protocol, and the comparison with
-the phase-estimation tools of QDK/Chemistry at matched cost.
+calibration of the refinement controls as a device-level protocol, the comparison with
+the phase-estimation tools of QDK/Chemistry at matched cost, the encoded pair ansatz
+(rotations about logical Pauli operators of the C4 blocks), and a first job on Azure Quantum
+with the files of section 9.
 """)
 
 # ---------------------------------------------------------------------------
@@ -863,9 +1561,10 @@ def execute_and_check():
             if o.output_type == "stream":
                 text += o.text
             figures += "image/png" in o.get("data", {})
-    for anchor in ["0.635548", "0.636987", "0.992215", "0.997721", "49600", "26660", "0.6355484736"]:
+    for anchor in ["0.635548", "0.636987", "0.992215", "0.997721", "49600", "26660", "0.6355484736",
+                   "12348", "39264", "audit: ok", "nothing was sent"]:
         assert anchor in text, f"anchor {anchor} missing from the outputs"
-    assert figures == 4, f"expected 4 figures, found {figures}"
+    assert figures == 6, f"expected 6 figures, found {figures}"
     print(f"executed and checked: no errors, {figures} figures, anchors present")
 
 

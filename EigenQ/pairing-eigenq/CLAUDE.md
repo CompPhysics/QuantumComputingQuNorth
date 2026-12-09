@@ -359,7 +359,7 @@ needs `make check-hubbard` to pass.
   `pairing_model.qs` is the Q# source (PairHop, Diagonal, TrotterStep, Evolve,
   PairRotation/PairAnsatz, CoarseTerm, PhaseOnAllZero, Refine, RodeoUnitary/RodeoCycle
   and complete programs); `build_notebook_qdk.py [--execute]` builds, runs and checks
-  `PairingQDK.ipynb` (40 cells, 4 figures, about 3 min; needs `qdk` and
+  `PairingQDK.ipynb` (66 cells, 6 figures, about 6 min; needs `qdk[ec,azure]` and
   `qdk-chemistry`, developed with 1.34.0 / 2.3.0, NOT in requirements.txt and not
   part of `make all`); slides `qdk_pairing_workshop.tex` (17 frames).  General
   slides of both models: `Presentations/eigenq_pairing_hubbard_slides.tex`.
@@ -381,3 +381,32 @@ needs `make check-hubbard` to pass.
   spin-blocked (`to_interleaved`).
 - The pure pairing Hamiltonian at k=4 has 60 non-identity Pauli strings of weight
   <= 4; 325 strings of weight <= 8 is the model WITH the particle-hole term.
+- Added 2026-12-09 (ISA analysis, error correction, Azure preparation; the notebook
+  now has 66 cells, 6 figures, about 6 min; `pip install "qdk[ec,azure]"`, qodec
+  0.2.2, Python >= 3.11 for the `ec` extra):
+  - Section 6, ISA view of `qdk.qre`: `QSharpApplication(op, args=..., use_trace_backend=True).get_trace()`
+    gives the gate-by-gate trace (`trace.gate_counts` is a dict keyed by instruction
+    id, `instruction_name`); CNOT + 2 RZZ reproduces the paper counts again and
+    RZ + RZZ = `logical_counts` rotations.  `PSSPC` + `LatticeSurgery` turn the
+    9 algorithm qubits into 28 logical qubits, 2454 rotations x 16 T = 39 264 T
+    states.  Pareto fronts with `PSSPC.q() * LatticeSurgery.q(slow_down_factor=[...])`;
+    per point `entry.source[LATTICE_SURGERY].instruction.get_property(DISTANCE)`,
+    `entry.factories[T]`, `entry.properties[...]`.  Factory models
+    (`RoundBasedFactory`, `Litinski19Factory`, `GSJ24Factory`) change the ansatz
+    estimate from 12 348 to 5146 / 3179 qubits (gate-based).
+  - Section 8, `qdk.ec` + `qodec`: C4 [[4,2,2]] with one block per level (logical
+    qubit 0/1 = spin up/down); pair operator = logical X on both = physical X_1 X_2
+    (instruction `x_all`, added through the YAML of the qodec); Reichardt syndrome
+    circuit and flagged preparations (QDK walkthrough) give gadget distance 2
+    everywhere.  Logical program `pairing_logical_c4.qs` (`EncodedHF`), compiled
+    with `TargetProfile.Adaptive_RI` in its own `qdk.Context`, run with
+    `qdk.simulation.run_qir(qir, qodec=..., decoder=decoders.prepare_frame_decoder,
+    on_shot_failure="discard")` = error detection; the default decoder guesses on a
+    distance-2 code and is worse than no encoding.  `NoiseConfig` noise applies to
+    simulator primitives (h, cx, x, mresetz).  The baseline instruction set is
+    Clifford; rotations about logical Paulis are the open step.
+  - Section 9: `azure_submission/` holds the validated QIR (`pair_ansatz.base.ll`,
+    `hf_one_rodeo_cycle.adaptive_ri.ll`, `encoded_hf_c4.adaptive_ri.ll`) and the
+    qodec.  The submission cell is guarded (`AZURE_QUANTUM_RESOURCE_ID`,
+    `AZURE_QUANTUM_TARGET`, `SUBMIT = False`); nothing has been submitted and the
+    Azure branch has never been executed.
