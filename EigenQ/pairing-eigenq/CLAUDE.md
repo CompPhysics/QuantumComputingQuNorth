@@ -361,7 +361,11 @@ needs `make check-hubbard` to pass.
   and complete programs); `build_notebook_qdk.py [--execute]` builds, runs and checks
   `PairingQDK.ipynb` (66 cells, 6 figures, about 6 min; needs `qdk[ec,azure]` and
   `qdk-chemistry`, developed with 1.34.0 / 2.3.0, NOT in requirements.txt and not
-  part of `make all`); slides `qdk_pairing_workshop.tex` (17 frames).  General
+  part of `make all`); slides `qdk_pairing_workshop.tex` (28 frames since 2026-12-10; the 17-frame deck of
+  the workshop is `qdk_pairing_workshop_v1_backup.tex`; new frames: 12 three gate counts,
+  14-16 ISA view / calls / our counting against the estimator's, 17-19 Pareto fronts
+  (frame 18 is a pgfplots redraw of the ansatz gate-based front from the notebook table),
+  23-25 error correction, 28 Azure Quantum recipe).  General
   slides of both models: `Presentations/eigenq_pairing_hubbard_slides.tex`.
 - The notebook imports `pairinglib` and redefines no physics; every Q# block is
   asserted against it (unitaries to 1e-5 = precision of `dump_operation`; pair

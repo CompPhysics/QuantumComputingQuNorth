@@ -12,7 +12,8 @@ prepared for the workshop *QDK: Tools & Applications* (QuNorth and Microsoft,
 | `pairing_logical_c4.qs` | logical Q# program on blocks of the [[4,2,2]] code C4 (one block per level): the encoded Hartree-Fock determinant |
 | `build_notebook_qdk.py` | builds the notebook with nbformat; `--execute` runs and checks it (no errors, 6 figures, anchors) |
 | `azure_submission/` | written by the notebook: the validated QIR programs (`pair_ansatz.base.ll`, `hf_one_rodeo_cycle.adaptive_ri.ll`, `encoded_hf_c4.adaptive_ri.ll`) and the C4 qodec (`c4_pairing_qodec/qodec.yaml`) |
-| `qdk_pairing_workshop.tex` / `.pdf` | beamer slides (17 frames); `figs/` holds their figures |
+| `qdk_pairing_workshop.tex` / `.pdf` | beamer slides (28 frames since 10 December 2026: the 17 frames of the workshop plus the three gate counts and how to obtain them, the instruction-set (ISA) view of `qdk.qre`, our counting against the estimator's, three frames on the Pareto fronts, three on error correction with `qdk.ec`/`qodec`, and a recipe for Azure Quantum); needs `pgfplots`; `figs/` holds their figures |
+| `qdk_pairing_workshop_v1_backup.tex` | the 17-frame deck as shown on 9 December 2026 |
 
 Run:
 

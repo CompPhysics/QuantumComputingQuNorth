@@ -1,0 +1,899 @@
+% ============================================================
+%  The pairing model on the Microsoft QDK.
+%  Slides for the workshop "QDK: Tools & Applications"
+%  (QuNorth and Microsoft, 9 December 2026).  Seventeen frames, 16:9.
+%
+%  Sources of every number on these slides:
+%    paper/eigenq_pairing.tex                 (the paper, N = 4, k = 4, g = 1)
+%    QDKimplementations/PairingQDK.ipynb      (the QDK notebook, executed)
+%  Figures (in QDKimplementations/figs/):
+%    paper_rodeo_convergence.png   paper/figs/fig8.png
+%    qdk_refinement.png, qdk_rodeo_cycles.png, qdk_energy_scan.png,
+%    qdk_noise.png                 the four figures of PairingQDK.ipynb
+%  The Q# listings are excerpts of QDKimplementations/pairing_model.qs.
+%
+%  Build:  pdflatex qdk_pairing_workshop.tex   (twice)
+% ============================================================
+\documentclass[aspectratio=169,9pt,t]{beamer}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+
+% ── Colors ──────────────────────────────────────────────────
+\definecolor{qnblue}{RGB}{0,60,120}
+\definecolor{qnlight}{RGB}{220,232,245}
+\definecolor{qngray}{RGB}{90,90,100}
+\definecolor{qngreen}{RGB}{0,120,70}
+\definecolor{qnamber}{RGB}{190,110,0}
+\definecolor{codebg}{RGB}{245,246,248}
+
+% ── Theme ───────────────────────────────────────────────────
+\usetheme{default}
+\usefonttheme{professionalfonts}
+\setbeamertemplate{navigation symbols}{}
+\setbeamercolor{structure}{fg=qnblue}
+\setbeamercolor{frametitle}{fg=white,bg=qnblue}
+\setbeamercolor{title}{fg=qnblue}
+\setbeamercolor{block title}{fg=white,bg=qnblue}
+\setbeamercolor{block body}{bg=qnlight}
+\setbeamercolor{footline}{fg=qngray}
+\setbeamerfont{frametitle}{series=\bfseries,size=\large}
+\setbeamerfont{block title}{series=\bfseries,size=\small}
+\setbeamertemplate{itemize item}{\raisebox{0.15ex}{\scriptsize$\blacktriangleright$}}
+\setbeamertemplate{itemize subitem}{--}
+\setbeamertemplate{frametitle}{%
+  \nointerlineskip
+  \begin{beamercolorbox}[wd=\paperwidth,ht=3.0ex,dp=1.3ex,leftskip=0.5cm,rightskip=0.5cm]{frametitle}%
+    \usebeamerfont{frametitle}\insertframetitle
+  \end{beamercolorbox}\vskip-4pt}
+\setbeamertemplate{footline}{%
+  \leavevmode
+  \begin{beamercolorbox}[wd=\paperwidth,ht=2.2ex,dp=1.0ex,leftskip=0.5cm,rightskip=0.5cm]{footline}%
+    \scriptsize The pairing model on the Microsoft QDK
+    \,\textbar\, QDK: Tools \& Applications, 9 December 2026\hfill
+    \insertframenumber\,/\,\inserttotalframenumber
+  \end{beamercolorbox}}
+\setbeamersize{text margin left=0.5cm,text margin right=0.5cm}
+\setlength{\leftmargini}{1.1em}
+\setlength{\leftmarginii}{1.0em}
+
+% ── Listings ────────────────────────────────────────────────
+\lstdefinelanguage{qsharp}{
+  morekeywords={operation,function,is,Adj,Ctl,let,use,for,in,if,within,apply,
+                Controlled,Adjoint,Unit,Double,Int,Qubit,Result,import,mutable,set},
+  morecomment=[l]{//},
+  morestring=[b]",
+  sensitive=true}
+\lstset{
+  basicstyle=\ttfamily\scriptsize,
+  keywordstyle=\color{qnblue}\bfseries,
+  commentstyle=\color{qngreen},
+  stringstyle=\color{qnamber},
+  backgroundcolor=\color{codebg},
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  aboveskip=2pt,belowskip=2pt,
+  xleftmargin=3pt,xrightmargin=3pt,
+  frame=single,rulecolor=\color{qnlight}}
+
+% ── Macros ──────────────────────────────────────────────────
+\newcommand{\Hlow}{H_{\mathrm{low}}}
+\newcommand{\Hhigh}{H_{\mathrm{high}}}
+\newcommand{\mubuf}{\mu_{\mathrm{buf}}}
+\newcommand{\e}[1]{\ensuremath{\times10^{#1}}}
+\newcommand{\figcap}[1]{{\footnotesize\color{qngray}#1}}
+\newcommand{\src}[1]{{\scriptsize\color{qngray}#1}}
+\newcommand{\done}{\textcolor{qngreen}{\ensuremath{\checkmark}}}
+\newcommand{\Qs}{Q\#}
+
+% ── Title data ──────────────────────────────────────────────
+\title{The pairing model on the Microsoft QDK}
+\subtitle{Resolution refinement and the rodeo algorithm in \Qs:\\[2pt]
+  four particles on four doubly degenerate levels}
+\author{Morten Hjorth-Jensen}
+\institute{Department of Physics, University of Oslo}
+\date{9 December 2026}
+
+% ============================================================
+\begin{document}
+% ============================================================
+
+% ── 1. Title ────────────────────────────────────────────────
+\begin{frame}[plain]
+  \vspace{1.1cm}
+  {\color{qnblue}\rule{\linewidth}{1.2pt}}\\[8pt]
+  {\usebeamerfont{title}\LARGE\bfseries\color{qnblue}\inserttitle}\\[8pt]
+  {\large\color{qngray}\insertsubtitle}\\[6pt]
+  {\color{qnblue}\rule{\linewidth}{1.2pt}}
+
+  \vspace{0.7cm}
+  {\large\insertauthor}\\[2pt]
+  {\small\color{qngray}\insertinstitute\ \textbar\ QDK: Tools \& Applications,
+  QuNorth and Microsoft, \insertdate}
+
+  \vspace{0.5cm}
+  {\small In collaboration with Scott Bogner, Cecilie Glittum, Heiko Hergert,
+  Gunnar Lange, Ryan LaRose, Dean Lee, Francesco Pietro Massel and
+  Jean Paul Sadia}
+
+  \vspace{0.5cm}
+  {\footnotesize\color{qngray}
+  Based on the manuscript \emph{Resolution refinement followed by the rodeo
+  algorithm: a gate-level benchmark of eigenstate-preparation routes on the pairing
+  Hamiltonian} (2026) and on the notebook \texttt{PairingQDK.ipynb}, run with
+  \texttt{qdk} 1.34.0 and \texttt{qdk-chemistry} 2.3.0.}
+\end{frame}
+
+% ── 2. Why ──────────────────────────────────────────────────
+\begin{frame}{Why a nuclear pairing model at a QDK workshop}
+  \textbf{Our problem:} preparing high-fidelity correlated eigenstates of a
+  many-body Hamiltonian.  We combine two algorithms that need no classical
+  optimizer:
+
+  \vspace{-2pt}
+  \begin{center}
+  \begin{tikzpicture}[
+      node distance=8mm,
+      stage/.style={draw=qnblue,line width=0.8pt,fill=qnlight,rounded corners=2pt,
+                    minimum height=13mm,text width=34mm,align=center,font=\small},
+      arr/.style={-{Stealth[length=2.4mm]},line width=0.9pt,qnblue}]
+    \node[stage] (c) {\textbf{1. Coarse eigenstate}\\ small model space\\ (exact seed or VQE)};
+    \node[stage,right=of c] (r) {\textbf{2. Resolution refinement}\\ prolong, then evolve\\ adiabatically for a time $T$};
+    \node[stage,right=of r] (f) {\textbf{3. Rodeo filter}\\ $M$ cycles, one ancilla,\\ mid-circuit measurement};
+    \node[right=5mm of f,font=\small,align=left,text width=16mm] (o) {eigenstate,\\ energy,\\ observables};
+    \draw[arr] (c)--(r); \draw[arr] (r)--(f); \draw[arr] (f)--(o);
+    \node[below=1mm of c,font=\footnotesize,qngray] {tractable: few qubits};
+    \node[below=1mm of r,font=\footnotesize,qngray] {overlap $p\to1$, no optimizer};
+    \node[below=1mm of f,font=\footnotesize,qngray] {infidelity falls as $2^{-M}$};
+  \end{tikzpicture}
+  \end{center}
+
+  \vspace{-2pt}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\linewidth}
+      \textbf{What we have}
+      \begin{itemize}\setlength{\itemsep}{3pt}
+        \item The pipeline compiled to rotations and CNOTs and validated
+              against exact results, on the pairing model ($8$ and $16$
+              qubits) and the Hubbard chain ($16$ and $32$ qubits)
+        \item A tested Python package, \texttt{pairinglib}, with executable
+              notebooks behind every number
+        \item A target machine: the logical qubits of Magne
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\linewidth}
+      \begin{block}{What we bring today}
+        \begin{itemize}\setlength{\itemsep}{2pt}
+          \item The simplest case, four particles on four levels, written in
+                \Qs{} and checked block by block against our package
+          \item The QDK tools applied to it: simulators, QIR, resource
+                estimates, a device model, noise
+          \item A model that is not a molecule, taken through QDK/Chemistry
+          \item Questions on the interface
+        \end{itemize}
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 3. Model ────────────────────────────────────────────────
+\begin{frame}{The pairing model: four particles on four doubly degenerate levels}
+  \[
+    H=\delta\sum_{p=0}^{k-1}p\sum_{\sigma}n_{p\sigma}
+     -\frac{g}{2}\sum_{p,q=0}^{k-1}A^\dagger_pA_q,\qquad
+     A^\dagger_p=a^\dagger_{p\uparrow}a^\dagger_{p\downarrow},\qquad \delta=1,\quad g=1 .
+  \]
+  \vspace{-6pt}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.52\linewidth}
+      \begin{itemize}\setlength{\itemsep}{4pt}
+        \item Time-reversed pairs scatter between equally spaced levels: the
+              schematic model of nuclear superfluidity, and of small
+              superconducting grains
+        \item The force conserves seniority, the number of unpaired
+              particles; the ground state contains pairs only
+        \item Exactly solvable (Richardson), so every stage of a quantum
+              algorithm can be checked
+        \item Jordan--Wigner encoding: level $p$ with spin $\sigma$ on qubit
+              $2p+\sigma$
+        \item A hierarchy of resolutions: the same particles on $k=2$, $3$,
+              $4$ levels.  On $k=2$ the four particles fill the space: one
+              determinant
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.44\linewidth}
+      \begin{block}{$N=4$, $k=4$, $g=1$}
+        \small
+        \setlength{\tabcolsep}{5pt}
+        \begin{tabular}{@{}lr@{}}
+          system qubits & $8$\\
+          determinants with $N=4$ & $70$\\
+          paired (seniority-zero) states & $6$\\
+          Pauli strings of $H$ & $60$, weight $\le4$\\
+          \midrule
+          exact ground-state energy & $0.635548$\\
+          Hartree--Fock energy & $1.000000$\\
+          correlation energy & $-0.364452$\\
+          overlap of the determinant & $0.868$\\
+        \end{tabular}
+      \end{block}
+      \src{The numbers every later slide is checked against.}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 4. Pipeline ─────────────────────────────────────────────
+\begin{frame}{The two algorithms: adiabatic refinement, then an energy filter}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\linewidth}
+      \textbf{Resolution refinement} $k=2\to4$
+      \begin{align*}
+        H(s)={}&\cos^2\!\Big(\frac{\pi s}{2}\Big)\,P(\Hlow-\mu)P^\dagger\\
+              &+\sin^2\!\Big(\frac{\pi s}{2}\Big)\,(\Hhigh-\mu),\qquad s=\frac tT
+      \end{align*}
+      \vspace{-8pt}
+      \begin{itemize}\setlength{\itemsep}{3pt}
+        \item The coarse state is prolonged by leaving the new levels empty:
+              no gate
+        \item The shift $\mu=E_{\rm low}+\mubuf$ keeps the path gapped
+        \item The coarse term is a phase conditioned on the four new qubits
+              being empty
+        \item Evolved with second-order product formulas; no parameter is
+              trained
+      \end{itemize}
+      \vspace{2pt}
+      \src{Bogner \emph{et al.}, Phys.\ Lett.\ B \textbf{875}, 140363 (2026)}
+    \end{column}
+    \begin{column}{0.48\linewidth}
+      \textbf{Rodeo algorithm}
+
+      \vspace{2pt}
+      \centering
+      \begin{tikzpicture}[scale=0.80,
+          gate/.style={draw=qnblue,line width=0.7pt,fill=qnlight,minimum height=6.5mm,
+                       minimum width=6.5mm,inner sep=2pt,font=\small},
+          wire/.style={line width=0.6pt}]
+        \draw[wire] (0,1.2)--(6.6,1.2);
+        \draw[wire] (0,0)--(6.6,0);
+        \node[left,font=\small] at (0,1.2) {$|0\rangle$};
+        \node[left,font=\small] at (0,0) {$|\psi_{k-1}\rangle$};
+        \node[right,font=\small] at (6.6,0) {$|\psi_{k}\rangle$};
+        \node[gate] (h1) at (0.8,1.2) {$H$};
+        \fill[qnblue] (2.2,1.2) circle (2pt);
+        \node[gate,minimum width=13mm] (u) at (2.2,0) {$e^{-iHt_k}$};
+        \draw[wire,qnblue] (2.2,1.2)--(u.north);
+        \node[gate,minimum width=13mm] (p) at (3.9,1.2) {$P(E\,t_k)$};
+        \node[gate] (h2) at (5.2,1.2) {$H$};
+        \node[gate] (m) at (6.1,1.2) {};
+        \draw[line width=0.5pt] (5.92,1.12) arc (160:20:0.19);
+        \draw[line width=0.5pt,-{Stealth[length=1.2mm]}] (6.1,1.08)--(6.23,1.36);
+        \draw[dashed,qngray,rounded corners=3pt] (0.3,-0.55) rectangle (6.5,1.75);
+        \node[font=\footnotesize,qngray] at (3.4,-0.8) {repeat $M$ times, resampling $t_k$};
+      \end{tikzpicture}
+
+      \vspace{2pt}
+      \raggedright
+      \begin{itemize}\setlength{\itemsep}{3pt}
+        \item Ancilla outcome $0$ applies
+              $\tfrac12\big(\mathbb 1+e^{iEt_k}e^{-iHt_k}\big)$: off-resonant
+              weight is halved per cycle
+        \item The ancilla is measured mid-circuit, reset and reused
+        \item The acceptance tends to the overlap $p$ of the input, so a good
+              input is what makes the filter cheap
+      \end{itemize}
+      \vspace{2pt}
+      \src{Choi \emph{et al.}, Phys.\ Rev.\ Lett.\ \textbf{127}, 040505 (2021)}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 5. Paper results ────────────────────────────────────────
+\begin{frame}{What the paper finds for this case}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.46\linewidth}
+      \begin{itemize}\setlength{\itemsep}{4pt}
+        \item \textbf{Refinement} raises the overlap from $0.868$ to $0.998$
+              ($T=30$) with no trained parameter
+        \item \textbf{The filter} removes the remainder geometrically:
+              infidelity $1.2\e{-3}\to2.4\e{-6}$ in ten cycles, at an
+              acceptance equal to the input overlap
+        \item \textbf{A digital filter has a floor}, set by its step:
+              $1.1\e{-4}$ at $\delta t=0.25$
+      \end{itemize}
+      \vspace{3pt}
+      \begin{block}{Best CNOTs per accepted state, infidelity $5\e{-4}$}
+        \small
+        \setlength{\tabcolsep}{4pt}
+        \begin{tabular}{@{}lr@{}}
+          four-parameter pair ansatz & $192$\\
+          resolution refinement & $8.1\e{3}$\\
+          adiabatic ramp from Hartree--Fock & $9.5\e{3}$\\
+          determinant $+$ filter & not reached\\
+        \end{tabular}
+      \end{block}
+      \src{The pipeline is validated and optimizer-free, but at eight qubits a
+      small variational circuit is cheaper.  Its case is larger systems.}
+    \end{column}
+    \begin{column}{0.51\linewidth}
+      \centering
+      \includegraphics[width=\linewidth]{figs/paper_rodeo_convergence.png}\\[1pt]
+      \parbox{\linewidth}{\figcap{Rodeo filtering with exact controlled evolution
+      ($\sigma=3$).  Red: refined input ($p=0.998$); blue: Hartree--Fock
+      determinant ($p=0.868$); dotted: exact ensemble expression.  Left:
+      infidelity against cycles; right: acceptance.}}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 6. Q#: Hamiltonian ──────────────────────────────────────
+\begin{frame}[fragile]{The Hamiltonian in \Qs: one block per term}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.60\linewidth}
+\begin{lstlisting}[language=qsharp]
+/// exp(-i tau h_pq), h_pq = -(g/2)(A+_p A_q + A+_q A_p):
+/// eight commuting Pauli strings, so the block is exact.
+operation PairHop(tau : Double, g : Double, p : Int, q : Int,
+                  qs : Qubit[]) : Unit is Adj + Ctl {
+    let r = [qs[2 * p], qs[2 * p + 1], qs[2 * q], qs[2 * q + 1]];
+    let c = tau * g / 16.0;             // Exp(P, c, r) = exp(+i c P)
+    Exp([PauliX, PauliX, PauliX, PauliX], c, r);
+    Exp([PauliX, PauliX, PauliY, PauliY], -c, r);
+    // ... six more strings: XYXY, XYYX, YXXY, YXYX, -YYXX, YYYY
+}
+
+/// One second-order product-formula step of exp(-i H dt).
+operation TrotterStep(dt : Double, g : Double, qs : Qubit[])
+        : Unit is Adj + Ctl {
+    let k = Length(qs) / 2;
+    Diagonal(dt / 2.0, g, qs);          // Rz and Rzz rotations
+    for p in 0..k - 2 { for q in p + 1..k - 1 {
+        PairHop(dt / 2.0, g, p, q, qs); } }
+    for p in k - 2..-1..0 { for q in k - 1..-1..p + 1 {
+        PairHop(dt / 2.0, g, p, q, qs); } }
+    Diagonal(dt / 2.0, g, qs);
+}
+\end{lstlisting}
+    \end{column}
+    \begin{column}{0.37\linewidth}
+      \begin{itemize}\setlength{\itemsep}{5pt}
+        \item The Jordan--Wigner form of the model: a diagonal term and six
+              pair hops of eight weight-four strings each
+        \item \texttt{Exp} is the Pauli-rotation primitive; the compiler
+              turns it into a CNOT ladder and one rotation
+        \item \textbf{\texttt{is Adj + Ctl}}: the compiler derives the
+              adjoint and the controlled version.  The controlled evolution
+              of the rodeo cycle costs no extra code
+        \item Written for any number of levels: $k$ is read from the register
+      \end{itemize}
+      \vspace{4pt}
+      \begin{block}{One source file}
+        \texttt{pairing\_model.qs}, about 240 lines, is loaded by the
+        notebook and opens in VS Code with the QDK extension.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 7. Q#: refinement and rodeo ─────────────────────────────
+\begin{frame}[fragile]{The rodeo cycle and the coarse term in \Qs}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.50\linewidth}
+\begin{lstlisting}[language=qsharp]
+/// Hadamard, controlled exp(-i H t) with fixed maximal
+/// step dtMax, phase E t on the ancilla, Hadamard.
+operation RodeoUnitary(t : Double, E : Double,
+        dtMax : Double, g : Double,
+        anc : Qubit, qs : Qubit[]) : Unit {
+    let n = MaxI(1, Ceiling(AbsD(t) / dtMax));
+    H(anc);
+    Controlled Evolve([anc], (t, n, g, qs));
+    R1(E * t, anc);
+    H(anc);
+}
+
+/// One cycle: measure the ancilla mid-circuit, reset
+/// and reuse it.  Zero applies the rodeo filter.
+operation RodeoCycle(t : Double, E : Double,
+        dtMax : Double, g : Double,
+        anc : Qubit, qs : Qubit[]) : Result {
+    RodeoUnitary(t, E, dtMax, g, anc, qs);
+    MResetZ(anc)
+}
+\end{lstlisting}
+    \end{column}
+    \begin{column}{0.47\linewidth}
+\begin{lstlisting}[language=qsharp]
+/// exp(i phi |0..0><0..0|) as a phase polynomial:
+/// 2^n - 1 Z-parity rotations along a Gray code,
+/// 2^n - 2 CNOTs (14 for n = 4), no auxiliary qubit.
+operation PhaseOnAllZero(phi : Double, qs : Qubit[])
+        : Unit is Adj {
+    let n = Length(qs);
+    let theta = -2.0 * phi / IntAsDouble(2^n);
+    for t in 0..n - 1 {
+        Rz(theta, qs[t]);
+        for j in 1..2^t - 1 {
+            CNOT(qs[TrailingZeroCountI(j)], qs[t]);
+            Rz(theta, qs[t]);
+        }
+        if t > 0 { CNOT(qs[t - 1], qs[t]); }
+    }
+}
+\end{lstlisting}
+      \vspace{2pt}
+      \begin{itemize}\setlength{\itemsep}{2pt}
+        \item The coarse term of the refinement path is this phase on the
+              four appended qubits
+        \item The library alternative,
+              \texttt{Controlled R1} inside \texttt{within/apply}, is one
+              line but compiles to Toffoli gates
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 8. Driving from Python ──────────────────────────────────
+\begin{frame}[fragile]{One source file, driven from Python: five tools}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.60\linewidth}
+\begin{lstlisting}[language=Python]
+import qdk; from qdk import qsharp
+qsharp.eval(Path("pairing_model.qs").read_text())
+
+# 1. unitary of a block, compared with pairinglib
+U = qsharp.dump_operation("_Block", 8)
+
+# 2. interactive simulation: qubits stay alive between calls
+qsharp.eval("use qs = Qubit[8]; use anc = Qubit[4];")
+qsharp.eval("PrepareHF(2, qs); Refine(30.0, 80, 0.6, 1.0, 2, qs);")
+psi = qsharp.dump_machine().as_dense_state()
+out = qsharp.eval("RodeoCycle(1.19, 0.6355, 0.25, 1.0, anc[0], qs)")
+
+# 3. shots, with or without noise
+runs = qsharp.run(qdk.code.HFAndFilter, 200, times, E0, 0.25, 1.0,
+                  noise=qsharp.DepolarizingNoise(1e-4))
+
+# 4. QIR for a target profile, then native gates of a device
+base = qdk.Context(target_profile=qsharp.TargetProfile.Base)
+qir = base.compile(base.code.CountRefine, 30.0, 80)
+native = NeutralAtomDevice().compile(qir)
+
+# 5. logical counts and physical resource estimates
+qsharp.logical_counts(qdk.code.RefineAndFilter, *args)
+app = QSharpApplication(qdk.code.RefineAndFilter, args=args)
+estimate(app, NeutralAtom(),
+         isa_query=SurfaceCodeLowMove.q() * RoundBasedFactory.q())
+\end{lstlisting}
+    \end{column}
+    \begin{column}{0.37\linewidth}
+      \begin{itemize}\setlength{\itemsep}{5pt}
+        \item \textbf{The same \Qs{} operations} serve the simulator, the
+              compiler and the resource estimator
+        \item \textbf{State dumps} use the bit order of our package (qubit 0
+              is the most significant bit): amplitudes compare directly
+        \item \textbf{Mid-circuit measurement} is an ordinary statement; a
+              rejected cycle is a returned \texttt{One}
+      \end{itemize}
+      \vspace{3pt}
+      \begin{block}{Division of labor}
+        The physics and the reference numbers stay in \texttt{pairinglib};
+        the QDK is an independent second implementation of the circuits.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 9. Validation ───────────────────────────────────────────
+\begin{frame}{Validation: every \Qs{} block against \texttt{pairinglib}}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.55\linewidth}
+      {\small
+      \setlength{\tabcolsep}{4pt}
+      \begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.33\linewidth}>{\raggedright\arraybackslash}p{0.33\linewidth}>{\raggedright\arraybackslash}p{0.26\linewidth}@{}}
+        \toprule
+        \textbf{Stage} & \textbf{Quantity} & \textbf{QDK $=$ reference}\\
+        \midrule
+        Pair hop, diagonal term, Trotter step, controlled evolution
+          & unitary in the $N=4$ sector
+          & to $7\e{-7}$, the precision of the dump\\ \addlinespace[2pt]
+        Four-step evolution, $t=1$
+          & product-formula error
+          & $3.400\e{-2}$\\ \addlinespace[2pt]
+        Pair ansatz
+          & energy; infidelity
+          & $0.636987$; $1.8\e{-4}$\\ \addlinespace[2pt]
+        Refinement $T=16$, 43 steps
+          & overlap
+          & $0.992215$\\ \addlinespace[2pt]
+        Refinement $T=30$, 80 steps
+          & overlap
+          & $0.997721$\\ \addlinespace[2pt]
+        Rodeo cycles
+          & infidelity after each accepted cycle
+          & all printed digits\\
+        \bottomrule
+      \end{tabular}}
+
+      \vspace{5pt}
+      \begin{itemize}\setlength{\itemsep}{2pt}
+        \item The refined states agree as vectors: overlap between the two
+              implementations $1.000000000$
+        \item Level occupations from $2\,000$ shots of the ansatz:
+              $1.92$, $1.80$, $0.22$, $0.06$ (state: $1.93$, $1.81$, $0.19$,
+              $0.07$)
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.42\linewidth}
+      \centering
+      \includegraphics[width=\linewidth]{figs/qdk_refinement.png}\\[0pt]
+      \parbox{\linewidth}{\figcap{Refinement $k=2\to4$: infidelity against the
+      adiabatic time.  Points: product formula in the QDK simulator; line:
+      exact time slices in \texttt{pairinglib}.}}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 10. Rodeo in the QDK ────────────────────────────────────
+\begin{frame}{The rodeo filter in the QDK simulator}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.49\linewidth}
+      \centering
+      \includegraphics[width=0.88\linewidth]{figs/qdk_rodeo_cycles.png}\\[-1pt]
+      \parbox{\linewidth}{\figcap{Infidelity of the accepted state after each
+      cycle, one set of cycle times ($\sigma=4$, $\delta t=0.25$).  Points:
+      QDK; lines: \texttt{pairinglib}.}}
+    \end{column}
+    \begin{column}{0.49\linewidth}
+      \centering
+      \includegraphics[width=0.88\linewidth]{figs/qdk_energy_scan.png}\\[-1pt]
+      \parbox{\linewidth}{\figcap{Energy scan from the Hartree--Fock
+      determinant, four cycles with deferred measurement.  Dotted: eigenvalues
+      carrying weight in the determinant.}}
+    \end{column}
+  \end{columns}
+
+  \vspace{4pt}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.49\linewidth}
+      \begin{itemize}\setlength{\itemsep}{2pt}
+        \item Both inputs level off at about $2\e{-4}$, the floor of the
+              digital filter at this step
+        \item \textbf{Acceptance from shots}, determinant input, three
+              cycles: $0.870\pm0.014$ from $600$ shots, exact $0.875$; it
+              tends to $p=0.868$
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.49\linewidth}
+      \begin{itemize}\setlength{\itemsep}{2pt}
+        \item The scan peaks at $0.636$ and $2.935$ with heights close to
+              the weights $0.868$ and $0.106$
+        \item One simulation per energy: the acceptance is read from the
+              simulator state instead of being sampled
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 11. Gate counts ─────────────────────────────────────────
+\begin{frame}{The compiled QIR reproduces the gate counts of the paper}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.59\linewidth}
+      Native gates of the base-profile QIR, counted from
+      \texttt{compile}:\\[3pt]
+      {\small
+      \setlength{\tabcolsep}{3.5pt}
+      \begin{tabular}{@{}lrrrrr@{}}
+        \toprule
+        & & & & \multicolumn{2}{c}{CNOT-equivalents}\\
+        program & CNOT & $R_{zz}$ & $R_z$ & QDK & paper\\
+        \midrule
+        pair ansatz & $128$ & $32$ & $0$ & $192$ & $192$\\
+        first-order step & $192$ & $52$ & $8$ & $296$ & $296$\\
+        controlled step & $416$ & $0$ & $121$ & $416$ & $416$\\
+        coarse term, Gray code & $14$ & $0$ & $15$ & $14$ & $14$\\
+        refinement $T=16$ & $17\,716$ & $4\,472$ & $1\,978$ & $26\,660$ & $26\,660$\\
+        refinement $T=30$ & $32\,960$ & $8\,320$ & $3\,680$ & $49\,600$ & $49\,600$\\
+        \bottomrule
+      \end{tabular}}\\[2pt]
+      \src{CNOT-equivalents: CNOT $+$ $2\times R_{zz}$.  The QDK compiles a
+      Pauli rotation of weight $w$ into $2(w-2)$ CNOTs and one $R_{zz}$; the
+      paper counts $2(w-1)$ CNOTs.}
+    \end{column}
+    \begin{column}{0.38\linewidth}
+      \begin{block}{Compilation choices matter}
+        The coarse term, a phase on four empty qubits:
+        \begin{itemize}\setlength{\itemsep}{1pt}
+          \item phase polynomial: $14$ CNOTs, no auxiliary qubit
+          \item library multi-controlled gate: $6$ Toffoli and $4$ CNOT
+                gates, $2$ auxiliary qubits
+        \end{itemize}
+      \end{block}
+      \vspace{1pt}
+      \begin{block}{Native gates on the neutral-atom model}
+        The pair ansatz compiles to $192$ CZ, $246$ $\sqrt X$ and $364$
+        virtual $R_z$ gates: exactly its CNOT count.  Sampling it returns
+        the determinant probabilities ($0.855$ against $0.871$ for the
+        filled determinant, $1\,000$ shots).
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 12. Resource estimates ──────────────────────────────────
+\begin{frame}{Logical counts and physical resource estimates}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.56\linewidth}
+      \textbf{Logical counts}, two complete programs with two rodeo cycles:\\[3pt]
+      {\small
+      \setlength{\tabcolsep}{5pt}
+      \begin{tabular}{@{}lrrr@{}}
+        \toprule
+        program & qubits & rotations & rotation depth\\
+        \midrule
+        pair ansatz $+$ filter & $9$ & $2\,454$ & $2\,263$\\
+        refinement ($T=30$) $+$ filter & $9$ & $14\,422$ & $9\,281$\\
+        \bottomrule
+      \end{tabular}}
+
+      \vspace{7pt}
+      \textbf{Resource estimator} (\texttt{qdk.qre}), total error budget $1\%$:\\[3pt]
+      {\small
+      \setlength{\tabcolsep}{5pt}
+      \begin{tabular}{@{}llrr@{}}
+        \toprule
+        program & hardware model & physical qubits & runtime\\
+        \midrule
+        ansatz $+$ filter & gate-based, $10^{-4}$ & $12\,348$ & $0.35$ s\\
+                          & neutral atoms & $16\,176$ & $9$ min\\
+        refinement $+$ filter & gate-based, $10^{-4}$ & $28\,836$ & $2.1$ s\\
+                              & neutral atoms & $19\,312$ & $57$ min\\
+        \bottomrule
+      \end{tabular}}\\[2pt]
+      \src{Gate-based: surface code, $100$ ns gates.  Neutral atoms: the QDK
+      model with its low-move surface code.  Default parameters; the entry of
+      the Pareto front with the fewest qubits.}
+    \end{column}
+    \begin{column}{0.41\linewidth}
+      \begin{itemize}\setlength{\itemsep}{5pt}
+        \item The circuits contain \textbf{no Toffoli or T gates}: the
+              fault-tolerant cost is entirely in arbitrary-angle rotations,
+              $10^{3}$ to $10^{4}$ of them
+        \item Nine logical qubits here; the larger cases of our papers need
+              $17$ and $33$
+        \item An illustration of the tool on our circuits, not a statement
+              about a specific machine
+      \end{itemize}
+      \vspace{3pt}
+      \begin{block}{Not yet in the estimate}
+        The cost is per attempt.  The repetitions of a post-selected filter,
+        the fresh random times of every attempt and the energy scan are
+        outside the program that is estimated.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 13. Noise ───────────────────────────────────────────────
+\begin{frame}{A first look at noise: the acceptance as a diagnostic}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.47\linewidth}
+      \textbf{Pair ansatz, then two rodeo cycles}, about $8.5\e{3}$ CNOTs, run
+      with the simulator's depolarizing noise of strength $p$.
+      \begin{itemize}\setlength{\itemsep}{4pt}
+        \item \textbf{Acceptance of the filter}: $1.00$, $0.87$ and $0.30$ at
+              $p=0$, $10^{-5}$ and $10^{-4}$.  It falls once $p$ reaches the
+              inverse gate count, toward the background $2^{-2}$ of two
+              cycles
+        \item \textbf{A second check that the model offers}: the accepted
+              runs must end with four particles and all pairs intact.  That
+              fraction falls with the acceptance
+        \item Both are quantities a device delivers without knowing the
+              answer
+      \end{itemize}
+      \vspace{2pt}
+      \begin{block}{Caveat}
+        A generic noise model and $100$ shots per point: this shows the
+        mechanics.  A matched study with a device noise model is open.
+      \end{block}
+    \end{column}
+    \begin{column}{0.50\linewidth}
+      \centering
+      \includegraphics[width=\linewidth]{figs/qdk_noise.png}\\[0pt]
+      \parbox{\linewidth}{\figcap{Acceptance of two rodeo cycles (red) and
+      fraction of accepted runs measured in the $N=4$ paired sector (blue)
+      against the depolarizing strength.}}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 14. Chemistry: integrals ────────────────────────────────
+\begin{frame}{The pairing model in QDK/Chemistry: the pairing force is an exchange integral}
+  QDK/Chemistry takes one- and two-electron integrals; \texttt{ModelOrbitals}
+  allows a model without a molecule:
+  \[
+    H=\sum_{pq}h_{pq}E_{pq}+\frac12\sum_{pqrs}(pq|rs)\sum_{\sigma\tau}
+      a^\dagger_{p\sigma}a^\dagger_{r\tau}a_{s\tau}a_{q\sigma},
+    \qquad h_{pp}=p,\qquad A^\dagger_pA_q\;\leftrightarrow\;(pq|pq)=-\frac g2 .
+  \]
+  \vspace{-8pt}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.52\linewidth}
+      \begin{itemize}\setlength{\itemsep}{4pt}
+        \item A real-orbital tensor has the eight-fold symmetry, so
+              $(pq|qp)=(pq|pq)$: the pair transfer comes with its
+              \textbf{exchange partner}
+              $\tfrac g2\big(2\,\mathbf S_p\!\cdot\!\mathbf S_q+\tfrac12n_pn_q\big)$
+        \item The density part is removed by a Coulomb integral; the spin
+              part vanishes on paired states
+        \item The resulting Hamiltonian,
+              $H_{\rm pairing}+g\sum_{p<q}\mathbf S_p\!\cdot\!\mathbf S_q$,
+              conserves seniority, equals the pairing model on the paired
+              states and has the same ground state
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.44\linewidth}
+      \begin{block}{Integrals of the pairing model ($p\neq q$)}
+        \vspace{-6pt}
+        \begin{align*}
+          (pp|pp)&=-\tfrac g2 &&\text{pair energy}\\
+          (pq|pq)=(pq|qp)&=-\tfrac g2 &&\text{exchange}\\
+          (pp|qq)&=-\tfrac g4 &&\text{Coulomb}
+        \end{align*}
+      \end{block}
+      \vspace{1pt}
+      \begin{block}{Checked in the notebook}
+        Paired block of the mapped qubit operator: identical to the pairing
+        Hamiltonian, and decoupled.  Lowest levels $0.635548$ (the same) and
+        $1.708619$ (pairing model: $2.458619$).
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 15. Chemistry: workflow ─────────────────────────────────
+\begin{frame}{QDK/Chemistry: the workflow runs unchanged on the model}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.58\linewidth}
+      {\small
+      \setlength{\tabcolsep}{4pt}
+      \begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.25\linewidth}>{\raggedright\arraybackslash}p{0.33\linewidth}>{\raggedright\arraybackslash}p{0.34\linewidth}@{}}
+        \toprule
+        \textbf{Step} & \textbf{Algorithm} & \textbf{Result}\\
+        \midrule
+        Exact diagonalization & MACIS complete-active-space solver
+          & $0.6355484736$, the exact energy\\ \addlinespace[2pt]
+        Qubit mapping & Jordan--Wigner mapper
+          & $61$ terms on $8$ qubits\\ \addlinespace[2pt]
+        State preparation & sparse isometry
+          & circuit for the six paired determinants\\ \addlinespace[2pt]
+        Energy estimation & expectation estimator, $50\,000$ shots
+          & $0.636\pm0.029$\\ \addlinespace[2pt]
+        Phase estimation & iterative, $8$ bits, Trotter step $t=0.5$
+          & $0.638$ from the determinant (resolution $0.049$)\\
+        \bottomrule
+      \end{tabular}}
+
+      \vspace{5pt}
+      \begin{itemize}\setlength{\itemsep}{2pt}
+        \item Iterative phase estimation and the rodeo cycle share their
+              structure: one ancilla, controlled evolution, mid-circuit
+              measurement
+        \item The state-preparation circuit of a few determinants is a
+              natural input for our filter
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.39\linewidth}
+      \begin{block}{Conventions to watch}
+        \begin{itemize}\setlength{\itemsep}{1pt}
+          \item Spin orbitals in blocks (all up, then all down);
+                \texttt{to\_interleaved} converts to (level, spin)
+          \item Qubit 0 is the rightmost character of a Pauli string, the
+                opposite of the state dumps
+        \end{itemize}
+      \end{block}
+      \vspace{1pt}
+      \begin{block}{An observation for the developers}
+        With only $(pq|pq)$ supplied, a tensor without the eight-fold
+        symmetry, the components differ:
+        \begin{itemize}\setlength{\itemsep}{1pt}
+          \item solver: $0.635548$, the pairing model
+          \item qubit mapper: lowest level $-1.364452$
+        \end{itemize}
+        With symmetric integrals they agree.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 16. Questions ───────────────────────────────────────────
+\begin{frame}{Questions for the QDK team}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.49\linewidth}
+      \begin{block}{1. Model Hamiltonians beyond molecules}
+        Nuclear pairing and effective interactions are general two-body
+        operators, without the symmetry of real-orbital integrals.  Is that a
+        supported input, and through which container?
+      \end{block}
+      \begin{block}{2. Bringing our own circuits}
+        How should \Qs{} operations such as the refinement path and the
+        rodeo cycle be registered, so that the state preparation and
+        executors of QDK/Chemistry combine with them across the different
+        orbital and bit orderings?
+      \end{block}
+      \begin{block}{3. Post-selection and randomized schedules}
+        The filter draws new evolution times for every attempt and discards
+        runs on an ancilla outcome.  How does the resource estimator get the
+        expected cost per accepted run?
+      \end{block}
+    \end{column}
+    \begin{column}{0.49\linewidth}
+      \begin{block}{4. Arbitrary-angle rotations}
+        Our circuits are dominated by small-angle rotations, $10^{4}$ for the
+        refinement.  What is the recommended logical-level treatment on the
+        neutral-atom architecture?
+      \end{block}
+      \begin{block}{5. Noise models}
+        Which noise model of the QDK is closest to Magne, so that the
+        acceptance statistics become a prediction?
+      \end{block}
+      \begin{block}{6. Seeds and shots}
+        In a seeded run, shot $i$ uses seed $+\,i$, so batches with nearby
+        seeds repeat the same shots.  Is this the intended way to build
+        independent batches?
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 17. Summary ─────────────────────────────────────────────
+\begin{frame}{Summary and next steps}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.52\linewidth}
+      \begin{itemize}\setlength{\itemsep}{5pt}
+        \item \textbf{The pipeline runs on the QDK.}  The pair ansatz,
+              resolution refinement and the rodeo cycle are about 240 lines
+              of \Qs, and every block agrees with our tested package
+        \item \textbf{The compiled circuits carry the gate counts of the
+              paper}, block by block, from $192$ to $49\,600$
+              CNOT-equivalents
+        \item \textbf{The QDK added} what the paper lacks: QIR for a target,
+              logical and physical resource estimates, native gates on a
+              neutral-atom model, and a first noisy run
+        \item \textbf{QDK/Chemistry accepts the model} once the pairing force
+              is written as an exchange integral with its symmetry partners;
+              solver, mapper, state preparation, estimator and phase
+              estimation then run unchanged
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.44\linewidth}
+      \begin{block}{Next steps}
+        \begin{itemize}\setlength{\itemsep}{2pt}
+          \item Four pairs on eight levels, sixteen qubits
+          \item The Hubbard chain, for which QDK/Chemistry has model builders
+          \item Calibration of the controls as a device-level protocol
+          \item Phase estimation against the rodeo filter at matched cost
+          \item A noise model for the target machine
+        \end{itemize}
+      \end{block}
+      \vspace{1pt}
+      \begin{block}{Material}
+        \texttt{QDKimplementations/} in the repository:
+        \begin{itemize}\setlength{\itemsep}{1pt}
+          \item \texttt{PairingQDK.ipynb}, runs in three minutes
+          \item \texttt{pairing\_model.qs}, the \Qs{} source
+          \item \texttt{build\_notebook\_qdk.py}, builder and check
+        \end{itemize}
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\end{document}

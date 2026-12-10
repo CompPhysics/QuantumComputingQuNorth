@@ -1,7 +1,12 @@
 % ============================================================
 %  The pairing model on the Microsoft QDK.
 %  Slides for the workshop "QDK: Tools & Applications"
-%  (QuNorth and Microsoft, 9 December 2026).  Seventeen frames, 16:9.
+%  (QuNorth and Microsoft, 9 December 2026).  Twenty-eight frames, 16:9.
+%  Extended on 10 December 2026 with the instruction-set (ISA) analysis of
+%  the resource estimates, the comparison of our gate counts with the
+%  estimator, the Pareto fronts, error correction (qdk.ec, qodec) and a
+%  recipe for Azure Quantum.  The 17-frame deck shown at the workshop is
+%  qdk_pairing_workshop_v1_backup.tex.
 %
 %  Sources of every number on these slides:
 %    paper/eigenq_pairing.tex                 (the paper, N = 4, k = 4, g = 1)
@@ -9,8 +14,12 @@
 %  Figures (in QDKimplementations/figs/):
 %    paper_rodeo_convergence.png   paper/figs/fig8.png
 %    qdk_refinement.png, qdk_rodeo_cycles.png, qdk_energy_scan.png,
-%    qdk_noise.png                 the four figures of PairingQDK.ipynb
-%  The Q# listings are excerpts of QDKimplementations/pairing_model.qs.
+%    qdk_noise.png, qdk_isa_frontier.png, qdk_c4_detection.png
+%                                  the six figures of PairingQDK.ipynb
+%  The front of frame 18 is drawn with pgfplots from the table printed by
+%  the notebook (section 6, "The estimate, point by point").
+%  The Q# listings are excerpts of QDKimplementations/pairing_model.qs and
+%  pairing_logical_c4.qs.
 %
 %  Build:  pdflatex qdk_pairing_workshop.tex   (twice)
 % ============================================================
@@ -25,6 +34,8 @@
 \usepackage{listings}
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta,positioning}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.16}
 
 % ── Colors ──────────────────────────────────────────────────
 \definecolor{qnblue}{RGB}{0,60,120}
@@ -129,7 +140,9 @@
   Based on the manuscript \emph{Resolution refinement followed by the rodeo
   algorithm: a gate-level benchmark of eigenstate-preparation routes on the pairing
   Hamiltonian} (2026) and on the notebook \texttt{PairingQDK.ipynb}, run with
-  \texttt{qdk} 1.34.0 and \texttt{qdk-chemistry} 2.3.0.}
+  \texttt{qdk} 1.34.0, \texttt{qodec} 0.2.2 and \texttt{qdk-chemistry} 2.3.0.
+  Extended after the workshop with the instruction-set analysis of the
+  resource estimates, error correction and a recipe for Azure Quantum.}
 \end{frame}
 
 % ── 2. Why ──────────────────────────────────────────────────
@@ -375,7 +388,7 @@ operation TrotterStep(dt : Double, g : Double, qs : Qubit[])
       \end{itemize}
       \vspace{4pt}
       \begin{block}{One source file}
-        \texttt{pairing\_model.qs}, about 240 lines, is loaded by the
+        \texttt{pairing\_model.qs}, about 250 lines, is loaded by the
         notebook and opens in VS Code with the QDK extension.
       \end{block}
     \end{column}
@@ -627,7 +640,69 @@ estimate(app, NeutralAtom(),
   \end{columns}
 \end{frame}
 
-% ── 12. Resource estimates ──────────────────────────────────
+% ── 12. Three counts and how to obtain them ─────────────────
+\begin{frame}[fragile]{Counting gates three ways: our formula, the compiled QIR, the estimator's trace}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.49\linewidth}
+\begin{lstlisting}[language=Python]
+# 1. Our own count (pairinglib, the paper): a formula.
+#    A Pauli rotation of weight w costs 2(w-1) CNOTs.
+pl.cnot_counts(4)     # step 296, controlled 416, 60 rotations
+
+# 2. The compiled program: count the calls in the QIR.
+base = qdk.Context(target_profile=qsharp.TargetProfile.Base)
+base.eval(Path("pairing_model.qs").read_text())
+qir = str(base.compile(base.code.CountRefine, 30.0, 80))
+c = Counter(re.findall(
+    r"call void @__quantum__qis__(\w+?)__(?:body|adj)", qir))
+c["cx"] + c["cz"] + 2 * c["rzz"]                   # 49 600
+
+# 3. The trace of the resource estimator, gate by gate.
+app = QSharpApplication(qdk.code.CountRefine,
+                        args=(30.0, 80), use_trace_backend=True)
+trace = app.get_trace()
+c = {instruction_name(i): n
+     for i, n in trace.gate_counts.items()}
+c["CNOT"] + 2 * c["RZZ"]                           # 49 600
+trace.num_gates, trace.depth, trace.total_qubits
+
+# 4. Only what a fault-tolerant machine pays for.
+qsharp.logical_counts(qdk.code.CountRefine, 30.0, 80)
+\end{lstlisting}
+    \end{column}
+    \begin{column}{0.49\linewidth}
+      \textbf{The trace} (\texttt{qdk.qre}), Clifford gates included\\[2pt]
+      {\footnotesize
+      \setlength{\tabcolsep}{3pt}
+      \begin{tabular}{@{}lrrrrr@{}}
+        \toprule
+        program & H, S & CNOT & $R_{zz}$ & $R_z$ & depth\\
+        \midrule
+        pair ansatz & $384$ & $128$ & $32$ & $0$ & $203$\\
+        first-order step & $576$ & $192$ & $52$ & $8$ & $338$\\
+        controlled step & $576$ & $416$ & $0$ & $121$ & $674$\\
+        coarse term & $0$ & $14$ & $0$ & $15$ & $25$\\
+        refinement $T=30$ & $92\,160$ & $32\,960$ & $8\,320$ & $3\,680$ & $53\,922$\\
+        \bottomrule
+      \end{tabular}}
+
+      \vspace{5pt}
+      \begin{itemize}\setlength{\itemsep}{4pt}
+        \item \textbf{Our formula}: step $6\times48+4\times2=296$;
+              controlled $296+2\times60=416$; refinement
+              $2n_s(296+14)=49\,600$
+        \item \textbf{All three agree}, block by block: CNOT $+\,2R_{zz}$
+              is the formula, and $R_z+R_{zz}$ is the rotation count of
+              \texttt{logical\_counts}
+        \item \textbf{The QIR} is what a device receives.  \textbf{The
+              trace} is what the estimator sees: Clifford gates, depth and
+              qubits included
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 13. Resource estimates ──────────────────────────────────
 \begin{frame}{Logical counts and physical resource estimates}
   \begin{columns}[T,onlytextwidth]
     \begin{column}{0.56\linewidth}
@@ -659,7 +734,7 @@ estimate(app, NeutralAtom(),
       \end{tabular}}\\[2pt]
       \src{Gate-based: surface code, $100$ ns gates.  Neutral atoms: the QDK
       model with its low-move surface code.  Default parameters; the entry of
-      the Pareto front with the fewest qubits.}
+      the Pareto front with the fewest qubits (the fronts follow below).}
     \end{column}
     \begin{column}{0.41\linewidth}
       \begin{itemize}\setlength{\itemsep}{5pt}
@@ -681,7 +756,350 @@ estimate(app, NeutralAtom(),
   \end{columns}
 \end{frame}
 
-% ── 13. Noise ───────────────────────────────────────────────
+% ── 14. ISA: the concept ────────────────────────────────────
+\begin{frame}{The instruction-set view: how the resource estimator is organized}
+  An \textbf{instruction set architecture (ISA)} is a list of instructions,
+  each with the qubits it occupies, its duration and its error rate.  An
+  estimate matches what the program \emph{requires} with what a machine
+  \emph{provides}.
+
+  \vspace{-2pt}
+  \begin{center}
+  \begin{tikzpicture}[
+      node distance=5.0mm and 3.6mm,
+      obj/.style={draw=qnblue,line width=0.8pt,fill=qnlight,rounded corners=2pt,
+                  minimum height=11.5mm,text width=24.5mm,align=center,font=\scriptsize,inner sep=2pt},
+      tr/.style={draw=qnamber,line width=0.8pt,fill=white,rounded corners=2pt,
+                 minimum height=11.5mm,text width=24.5mm,align=center,font=\scriptsize,inner sep=2pt},
+      arr/.style={-{Stealth[length=2.0mm]},line width=0.8pt,qnblue}]
+    % what the program requires
+    \node[obj] (trace) {\textbf{Trace} of the \Qs{} program\\ requires H, S, CNOT, X,\\ measure-reset, $R_z$, $R_{zz}$};
+    \node[tr,right=of trace] (pbc) {\texttt{PSSPC}\\ Cliffords absorbed,\\ each rotation $\to$ T states};
+    \node[tr,right=of pbc] (ls) {\texttt{LatticeSurgery}\\ Pauli measurements\\ $\to$ surgery steps};
+    \node[obj,right=of ls] (req) {\textbf{Required ISA}\\ surgery step on $28$\\ logical qubits; T states};
+    % what the machine provides
+    \node[obj,below=of trace] (arch) {\textbf{Architecture}\\ physical ISA: CZ, H,\\ measurement, moves, \dots};
+    \node[tr,right=of arch] (code) {\texttt{SurfaceCode}\\ code distance $d$\\ $\to$ logical qubits};
+    \node[tr,right=of code] (fac) {\texttt{RoundBasedFactory}\\ distillation\\ $\to$ T states};
+    \node[obj,right=of fac] (prov) {\textbf{Provided ISA}\\ step at distance $d$;\\ T: space, time, error};
+    \draw[arr] (trace)--(pbc); \draw[arr] (pbc)--(ls); \draw[arr] (ls)--(req);
+    \draw[arr] (arch)--(code); \draw[arr] (code)--(fac); \draw[arr] (fac)--(prov);
+    % the match
+    \path (req.east) -- (prov.east) coordinate[midway] (mid);
+    \node[draw=qngreen,line width=0.9pt,fill=white,rounded corners=2pt,minimum height=11.5mm,
+          text width=21mm,align=center,font=\scriptsize,inner sep=2pt,right=6mm of mid] (est)
+          {\textbf{Estimate}\\ physical qubits,\\ runtime, error};
+    \draw[arr,qngreen] (req.east) -| (est.north);
+    \draw[arr,qngreen] (prov.east) -| (est.south);
+    \node[font=\scriptsize,qngray,anchor=east] at ([xshift=-1.5mm]trace.west) {\rotatebox{90}{program}};
+    \node[font=\scriptsize,qngray,anchor=east] at ([xshift=-1.5mm]arch.west) {\rotatebox{90}{machine}};
+    \path (pbc.north) -- (ls.north) node[midway,above=0.2mm,font=\scriptsize,qnamber]
+          {trace query: \texttt{PSSPC.q() * LatticeSurgery.q()}};
+    \path (code.south) -- (fac.south) node[midway,below=0.2mm,font=\scriptsize,qnamber]
+          {ISA query: \texttt{SurfaceCode.q() * RoundBasedFactory.q()}};
+  \end{tikzpicture}
+  \end{center}
+
+  \vspace{-7pt}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.56\linewidth}
+      \textbf{Pair ansatz $+$ two rodeo cycles through the diagram}
+      \begin{itemize}\setlength{\itemsep}{1.5pt}
+        \item $9$ algorithm qubits become $28$ logical qubits; $2\,454$
+              rotations $\times\,16=39\,264$ T states
+        \item $160$ rewritings of the trace, $1\,248$ logical ISAs
+        \item $1\,200$ matches within $1\%$ error; the $8$ optimal in
+              qubits and runtime are kept
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.41\linewidth}
+      \begin{block}{Where a real device enters}
+        The physical ISA is a table.  Neutral-atom model: CZ $0.5\,\mu$s,
+        error $10^{-3}$; measurement $10\,\mu$s, error $10^{-4}$.  A custom
+        machine is a subclass of \texttt{qdk.qre.Architecture}.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 15. ISA: the calls ──────────────────────────────────────
+\begin{frame}[fragile]{Using the ISA tools: five calls}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.60\linewidth}
+\begin{lstlisting}[language=Python]
+from qdk.qre import estimate, PSSPC, LatticeSurgery
+from qdk.qre.application import QSharpApplication
+from qdk.qre.models import GateBased, SurfaceCode, RoundBasedFactory
+op, args = qdk.code.AnsatzAndFilter, (THETA, T2, E0, 0.25, 1.0)
+# 1. what the program requires, as written
+trace = QSharpApplication(op, args=args,
+                          use_trace_backend=True).get_trace()
+trace.required_isa.as_frame()            # H, S, CNOT, RZ, RZZ, ...
+# 2. ... and after the fault-tolerant rewriting
+ft = LatticeSurgery().transform(
+         PSSPC(num_ts_per_rotation=16).transform(trace))
+ft.total_qubits, ft.resource_states      # 28 logical qubits, 39 264 T
+# 3. what a machine provides
+arch = GateBased(error_rate=1e-4, gate_time=100, measurement_time=500)
+arch.provided_isa(arch.context()).as_frame()       # space, time, error
+isa_query = SurfaceCode.q() * RoundBasedFactory.q()
+# 4. the match: all optimal (qubits, runtime) points
+trace_query = PSSPC.q() * LatticeSurgery.q(
+                  slow_down_factor=[1, 1.5, 2, 3, 4])
+table = estimate(QSharpApplication(op, args=args), arch,
+                 isa_query, trace_query, max_error=0.01)
+# 5. one point, taken apart (ids and keys: qdk.qre.instruction_ids,
+#    qdk.qre.property_keys; runtime in ns)
+for e in sorted(table, key=lambda e: e.qubits):
+    e.qubits, e.runtime / 1e9, e.error
+    e.source[LATTICE_SURGERY].instruction.get_property(DISTANCE)
+    e.factories[T].copies, e.properties[PHYSICAL_FACTORY_QUBITS]
+\end{lstlisting}
+    \end{column}
+    \begin{column}{0.37\linewidth}
+      \begin{itemize}\setlength{\itemsep}{4pt}
+        \item \textbf{Calls 1 and 2} need no machine: the logical resources
+              of the algorithm
+        \item \textbf{Call 3}: hardware assumptions enter as numbers in a
+              table
+        \item \textbf{Call 4} returns a table of estimates, not one number:
+              the Pareto front
+        \item \textbf{Call 5}: every point carries the logical ISA behind it
+      \end{itemize}
+      \vspace{3pt}
+      \begin{block}{Exchanging the ingredients}
+        Change one factor and estimate again:
+        \begin{itemize}\setlength{\itemsep}{1pt}
+          \item \texttt{NeutralAtom()} with\\ \texttt{SurfaceCodeLowMove.q()}
+          \item \texttt{Litinski19Factory.q()} or\\ \texttt{GSJ24Factory.q()}
+                for the T states
+        \end{itemize}
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 16. Two cost measures ───────────────────────────────────
+\begin{frame}{Our counting against the estimator's: two measures of effort}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.54\linewidth}
+      Two complete programs, each with two rodeo cycles:\\[3pt]
+      {\small
+      \setlength{\tabcolsep}{4pt}
+      \begin{tabular}{@{}lrrr@{}}
+        \toprule
+        & ansatz & refinement & \\
+        & $+$ filter & $+$ filter & ratio\\
+        \midrule
+        \multicolumn{4}{@{}l}{\textbf{Our measure}: two-qubit gates}\\
+        CNOT-equivalents & $8\,512$ & $57\,920$ & $6.8$\\
+        all gates in the trace & $22\,824$ & $159\,392$ & $7.0$\\
+        \quad Clifford (H, S, CNOT, X) & $20\,360$ & $144\,968$ & $7.1$\\
+        \quad rotations ($R_z$, $R_{zz}$) & $2\,454$ & $14\,422$ & $5.9$\\
+        \addlinespace[3pt]
+        \multicolumn{4}{@{}l}{\textbf{The estimator's measure}: T states, qubits, time}\\
+        logical qubits & $28$ & $28$ & $1$\\
+        T states, $16$ per rotation & $39\,264$ & $230\,752$ & $5.9$\\
+        physical qubits & $12\,348$ & $28\,836$ & $2.3$\\
+        runtime & $0.35$ s & $2.12$ s & $6.1$\\
+        \bottomrule
+      \end{tabular}}\\[2pt]
+      \src{Gate-based model, error $10^{-4}$, round-based factories, error
+      budget $1\%$, full clock speed.  One attempt: the repetitions of the
+      post-selected filter are in neither measure.}
+    \end{column}
+    \begin{column}{0.43\linewidth}
+      \begin{itemize}\setlength{\itemsep}{5pt}
+        \item \textbf{Our measure} is for a machine without error
+              correction: two-qubit gates limit the fidelity
+        \item \textbf{The estimator reverses the roles}: Clifford gates are
+              absorbed into Pauli measurements; the cost is the rotations
+              times the T states each one needs
+        \item \textbf{The two agree here}, a factor of six to seven: every
+              rotation carries its CNOT ladder, $3.5$ and $4.0$ CNOTs per
+              rotation
+        \item \textbf{Qubits grow less than time}: same register; more and
+              better T states set the factories
+        \item \textbf{They can rank compilations differently}: the Gray-code
+              coarse term has $14$ CNOTs but $15$ rotations; the library
+              version uses $6$ Toffoli gates.  Not yet compared in T states
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 17. The Pareto figure: how to read it ───────────────────
+\begin{frame}{The Pareto figure: what it shows and how to read it}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.52\linewidth}
+      \centering
+      \includegraphics[width=\linewidth]{figs/qdk_isa_frontier.png}\\[0pt]
+      \parbox{\linewidth}{\figcap{Physical qubits against the runtime of one
+      attempt.  Blue: pair ansatz $+$ two rodeo cycles; orange: refinement
+      $+$ two cycles.  Circles: gate-based model; squares: neutral atoms;
+      stars: cultivated T states.}}
+
+      \vspace{2pt}
+      \begin{block}{Where the numbers of slide 13 sit}
+        The fewest qubits at full clock speed: for the blue circles
+        $12\,348$ qubits and $0.35$ s, the third point from the left.
+      \end{block}
+    \end{column}
+    \begin{column}{0.45\linewidth}
+      \begin{itemize}\setlength{\itemsep}{5pt}
+        \item \textbf{One point is one complete way to run the program}
+              within the error budget: a code distance, a number of T
+              factories, a number of T states per rotation, a speed of the
+              logical clock
+        \item \textbf{Down and to the left is better}: fewer qubits, less
+              time.  No point is best in both
+        \item \textbf{A Pareto front} keeps the points that no other point
+              beats in both.  For the blue circles the estimator found
+              $1\,200$ feasible combinations and kept $8$
+        \item \textbf{A line is a menu, not a trajectory.}  Above and to
+              the right of it: possible, but wasteful.  Below and to the
+              left: not possible with these ingredients
+        \item \textbf{One chooses a point by what is scarce}, qubits or
+              time
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 18. The Pareto figure: anatomy of one front ─────────────
+\begin{frame}{Anatomy of one front: pair ansatz $+$ two cycles on the gate-based model}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.53\linewidth}
+      \centering
+      \begin{tikzpicture}
+        \begin{loglogaxis}[
+            width=\linewidth, height=6.1cm,
+            xmin=0.2, xmax=2.2, ymin=4400, ymax=40000,
+            xlabel={runtime (s)}, ylabel={physical qubits},
+            xtick={0.25,0.5,1,2}, xticklabels={0.25,0.5,1,2},
+            ytick={6000,10000,20000,30000}, yticklabels={$6\,000$,$10\,000$,$20\,000$,$30\,000$},
+            tick label style={font=\scriptsize}, label style={font=\footnotesize},
+            ylabel style={yshift=-3pt}, xlabel style={yshift=2pt},
+            grid=major, grid style={qnlight},
+            axis line style={qngray}, clip=true]
+          % feasible but dominated region
+          \addplot[draw=none,fill=qnlight,fill opacity=0.75] coordinates {
+            (2.2,6468) (1.39,6468) (1.39,7448) (1.04,7448) (1.04,7616) (0.57,7616)
+            (0.57,9408) (0.52,9408) (0.52,9576) (0.43,9576) (0.43,12348) (0.35,12348)
+            (0.35,12516) (0.27,12516) (0.27,29876) (0.25,29876) (0.25,40000) (2.2,40000)} -- cycle;
+          \addplot[qnblue,line width=0.9pt] coordinates {
+            (1.39,6468) (1.04,7448) (0.57,7616) (0.52,9408) (0.43,9576) (0.35,12348) (0.27,12516) (0.25,29876)};
+          % distance nine: filled circles; distance seven: open squares
+          \addplot[only marks,mark=*,mark size=2.2pt,qnblue] coordinates {
+            (1.39,6468) (1.04,7448) (0.52,9408) (0.35,12348)};
+          \addplot[only marks,mark=square*,mark size=2.1pt,draw=qnblue,fill=white,line width=0.8pt] coordinates {
+            (0.57,7616) (0.43,9576) (0.27,12516) (0.25,29876)};
+          \node[font=\scriptsize,anchor=south west,qnblue,inner sep=2pt] at (axis cs:1.39,6468) {$2$};
+          \node[font=\scriptsize,anchor=south west,qnblue,inner sep=2pt] at (axis cs:1.04,7448) {$3$};
+          \node[font=\scriptsize,anchor=north,qnblue,inner sep=3.5pt] at (axis cs:0.57,7616) {$5$};
+          \node[font=\scriptsize,anchor=south west,qnblue,inner sep=2pt] at (axis cs:0.52,9408) {$5$};
+          \node[font=\scriptsize,anchor=north,qnblue,inner sep=3.5pt] at (axis cs:0.43,9576) {$7$};
+          \node[font=\scriptsize,anchor=south west,qnblue,inner sep=2pt] at (axis cs:0.35,12348) {$8$};
+          \node[font=\scriptsize,anchor=north west,qnblue,inner sep=2pt] at (axis cs:0.27,12516) {$10$};
+          \node[font=\scriptsize,anchor=west,qnblue] at (axis cs:0.26,29876) {$14$ larger factories};
+          \node[font=\scriptsize,qngray,align=center] at (axis cs:1.0,19000) {possible, but another point\\ is better in both};
+          \node[font=\scriptsize,qngray,align=center] at (axis cs:0.33,5700) {not possible\\ within $1\%$ error};
+          \draw[-{Stealth[length=2mm]},qnamber,line width=0.9pt] (axis cs:0.62,4750) -- (axis cs:1.9,4750);
+          \node[font=\scriptsize,qnamber,anchor=south west,inner sep=1pt] at (axis cs:0.62,4950) {slower clock, fewer factories};
+        \end{loglogaxis}
+      \end{tikzpicture}\\[-3pt]
+      \parbox{\linewidth}{\figcap{The eight blue circles of the previous
+      slide.  Numbers: T factories in parallel.  Filled: distance $9$; open:
+      distance $7$.  Slow-down inferred from the runtimes.}}
+    \end{column}
+    \begin{column}{0.44\linewidth}
+      \begin{block}{How one point is built}
+        \vspace{-9pt}
+        \begin{align*}
+          \text{qubits}&=28\,(2d^2-1)+n_{\rm fac}\times980\\
+          \text{runtime}&=\text{steps}\times d\times\tau_{\rm cycle}\times\text{slow-down}
+        \end{align*}
+        \vspace{-13pt}
+
+        {\footnotesize computation $+$ T factories; $38\,672$ steps,
+        $\tau_{\rm cycle}=1\,\mu$s}
+      \end{block}
+      \vspace{1pt}
+      \begin{itemize}\setlength{\itemsep}{3pt}
+        \item \textbf{Full speed}, $d=9$, $8$ factories:
+              $4\,508+7\,840=12\,348$ qubits,
+              $38\,672\times9\,\mu{\rm s}=0.35$ s
+        \item \textbf{To the right}: a clock slowed four times consumes T
+              states more slowly; $2$ factories suffice:
+              $4\,508+1\,960=6\,468$ qubits, $1.39$ s
+        \item \textbf{Distance $7$ or $9$}: the smaller code has fewer
+              computation qubits ($2\,716$) and faster steps, but needs
+              more factories
+        \item \textbf{The steep end}: the last $7\%$ in time costs
+              $17\,000$ qubits, in larger factories
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 19. The Pareto figure: what moves a front ───────────────
+\begin{frame}{What moves a front: the program, the machine and the source of T states}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.54\linewidth}
+      \textbf{The four fronts, end to end}\\[3pt]
+      {\footnotesize
+      \setlength{\tabcolsep}{3.5pt}
+      \begin{tabular}{@{}llrrr@{}}
+        \toprule
+        program & machine & points & fewest qubits & fastest\\
+        \midrule
+        ansatz & gate-based & $8$ & $6\,468$, $1.39$ s & $29\,876$, $0.25$ s\\
+        refinement & gate-based & $11$ & $12\,268$, $5.87$ s & $39\,576$, $1.14$ s\\
+        ansatz & atoms & $1$ & $16\,176$, $9$ min & \\
+        refinement & atoms & $2$ & $19\,312$, $57$ min & $21\,552$, $54$ min\\
+        \bottomrule
+      \end{tabular}}
+
+      \vspace{9pt}
+      \textbf{The stars: another T-state model} (ansatz program)\\[3pt]
+      {\footnotesize
+      \setlength{\tabcolsep}{3.5pt}
+      \begin{tabular}{@{}lrr@{}}
+        \toprule
+        fewest physical qubits & gate-based & neutral atoms\\
+        \midrule
+        round-based distillation & $12\,348$ & $16\,176$\\
+        Litinski distillation & $5\,146$ & $14\,056$\\
+        magic-state cultivation & $3\,179$ & $9\,899$\\
+        \bottomrule
+      \end{tabular}}\\[2pt]
+      \src{Full clock speed.  Runtimes $0.35$ s and $0.25$ s (gate-based),
+      $9$ min (neutral atoms).}
+    \end{column}
+    \begin{column}{0.43\linewidth}
+      \begin{itemize}\setlength{\itemsep}{4pt}
+        \item \textbf{The program} (blue against orange): the refinement
+              needs six times the T states, hence more time and larger
+              factories
+        \item \textbf{The machine} (circles against squares): the code
+              cycle is $1\,\mu$s on the gate-based model, $1$ ms with atom
+              transport.  Runtimes are a thousand times longer, one factory
+              keeps up, the front shrinks to one or two points
+        \item \textbf{The T states} (stars): with cultivation the
+              gate-based estimate falls from $12\,000$ to $3\,000$ qubits,
+              almost all in the $28$ logical qubits
+      \end{itemize}
+      \vspace{1pt}
+      \begin{block}{What to remember}
+        A front belongs to one set of ingredients.  The factories are $30$
+        to $93\%$ of the qubits on the gate-based fronts: how T states are
+        made matters more than the size of our register.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 20. Noise ───────────────────────────────────────────────
 \begin{frame}{A first look at noise: the acceptance as a diagnostic}
   \begin{columns}[T,onlytextwidth]
     \begin{column}{0.47\linewidth}
@@ -714,7 +1132,7 @@ estimate(app, NeutralAtom(),
   \end{columns}
 \end{frame}
 
-% ── 14. Chemistry: integrals ────────────────────────────────
+% ── 21. Chemistry: integrals ────────────────────────────────
 \begin{frame}{The pairing model in QDK/Chemistry: the pairing force is an exchange integral}
   QDK/Chemistry takes one- and two-electron integrals; \texttt{ModelOrbitals}
   allows a model without a molecule:
@@ -758,7 +1176,7 @@ estimate(app, NeutralAtom(),
   \end{columns}
 \end{frame}
 
-% ── 15. Chemistry: workflow ─────────────────────────────────
+% ── 22. Chemistry: workflow ─────────────────────────────────
 \begin{frame}{QDK/Chemistry: the workflow runs unchanged on the model}
   \begin{columns}[T,onlytextwidth]
     \begin{column}{0.58\linewidth}
@@ -813,7 +1231,199 @@ estimate(app, NeutralAtom(),
   \end{columns}
 \end{frame}
 
-% ── 16. Questions ───────────────────────────────────────────
+% ── 23. Error correction: qodec and the C4 code ─────────────
+\begin{frame}{Quantum error correction with the QDK: a qodec for the pairing model}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.49\linewidth}
+      The estimates assume surface codes of distance $7$ to $15$.  The
+      error-correction tools start at the other end, with small codes that
+      run today.
+      \begin{itemize}\setlength{\itemsep}{4pt}
+        \item \textbf{A qodec} (package \texttt{qodec}) describes an
+              executable protocol: a \emph{code}, a \emph{logical
+              instruction set}, and for every instruction a \emph{gadget},
+              the physical circuit with its parity checks.  It is a logical
+              ISA together with its implementation
+        \item \textbf{\texttt{qdk.ec}} analyzes codes and gadgets, builds a
+              baseline qodec and audits it
+        \item \textbf{\texttt{run\_qir(..., qodec=...)}} of
+              \texttt{qdk.simulation} runs a logical program through the
+              protocol, with noise and a decoder
+      \end{itemize}
+      \vspace{3pt}
+      \begin{block}{Our code: C4, the $[[4,2,2]]$ code}
+        Four physical qubits, two logical qubits, distance two: it
+        \textbf{detects} every single-qubit error and corrects none.
+        Stabilizers $XXXX$ and $ZZZZ$.
+      \end{block}
+    \end{column}
+    \begin{column}{0.48\linewidth}
+      \textbf{One block per level}: the two logical qubits are the two spin
+      states of level $p$.
+
+      \vspace{3pt}
+      \centering
+      \begin{tikzpicture}[
+          q/.style={circle,draw=qnblue,line width=0.8pt,fill=qnlight,minimum size=5.5mm,inner sep=0pt,font=\scriptsize},
+          lab/.style={font=\scriptsize,align=left}]
+        \node[q] (q0) at (0,0) {$0$};
+        \node[q] (q1) at (0.9,0) {$1$};
+        \node[q] (q2) at (1.8,0) {$2$};
+        \node[q] (q3) at (2.7,0) {$3$};
+        \draw[qngray,rounded corners=3pt,line width=0.6pt] (-0.5,-0.5) rectangle (3.2,0.5);
+        \node[font=\scriptsize,qngray,anchor=south] at (1.35,0.5) {level $p$: four physical qubits};
+        \draw[qnamber,line width=1.0pt,rounded corners=3pt] (0.55,-0.36) rectangle (2.15,0.36);
+        \node[lab,qnamber,anchor=north] at (1.35,-0.52) {$X_1X_2$ creates or removes the pair};
+        \node[lab,anchor=west] at (3.6,0.45) {$\bar X_{p\uparrow}=X_0X_1$};
+        \node[lab,anchor=west] at (3.6,0.15) {$\bar X_{p\downarrow}=X_0X_2$};
+        \node[lab,anchor=west] at (3.6,-0.15) {$\bar Z_{p\uparrow}=Z_0Z_2$};
+        \node[lab,anchor=west] at (3.6,-0.45) {$\bar Z_{p\downarrow}=Z_0Z_1$};
+      \end{tikzpicture}
+
+      \vspace{3pt}
+      \raggedright
+      {\small
+      \setlength{\tabcolsep}{4pt}
+      \begin{tabular}{@{}lll@{}}
+        \toprule
+        operator & meaning & in the code\\
+        \midrule
+        $X_1X_2$ & pair creation, $A^\dagger_p$ & logical $\bar X\bar X$\\
+        $Z_1Z_2$ & seniority parity & logical $\bar Z\bar Z$\\
+        $X_0$ & a single bit flip & detected\\
+        $Z_3$ & a single phase flip & detected\\
+        \bottomrule
+      \end{tabular}}
+
+      \vspace{4pt}
+      \begin{itemize}\setlength{\itemsep}{2pt}
+        \item The physics of the model is cheap in this encoding: a pair is
+              a weight-two operator
+        \item $k$ levels use $k$ blocks: $4k$ data qubits instead of $2k$
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 24. Error correction: protocol and logical program ──────
+\begin{frame}[fragile]{From the code to a protocol and a logical program}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\linewidth}
+\begin{lstlisting}[language=Python]
+import qodec;  from qdk import ec
+c4 = qodec.Code("C4",
+    stabilizers=["X_0 X_1 X_2 X_3", "Z_0 Z_1 Z_2 Z_3"],
+    x=["X_0 X_1", "X_0 X_2"], z=["Z_0 Z_2", "Z_0 Z_1"])
+ec.CodeProfile(c4).distance().value            # 2
+
+# a baseline protocol, its audit, its gadget distances
+protocol = ec.build_qodec(c4, strategy="bare-css/v1",
+                          strict=False)
+ec.audit(protocol)                             # audit: ok
+{name: ec.GadgetProfile(g).distance().value
+ for name, g in protocol.layers[0].gadgets.items()}
+
+# after changing circuits: derive the checks, audit, save
+protocol = ec.filled(protocol);  ec.audit(protocol)
+protocol.save("c4_pairing_qodec", single_file=True)
+
+# run a logical program through the protocol
+logical = qdk.Context(
+    target_profile=TargetProfile.Adaptive_RI)
+logical.eval(Path("pairing_logical_c4.qs").read_text())
+qir = logical.compile(logical.code.EncodedHF, 4, 2, 1)
+runs = run_qir(str(qir), qodec=protocol, shots=10000,
+    type="stabilizer", noise=noise,
+    decoder=decoders.prepare_frame_decoder,
+    on_shot_failure="discard")
+\end{lstlisting}
+    \end{column}
+    \begin{column}{0.50\linewidth}
+\begin{lstlisting}[language=qsharp]
+// pairing_logical_c4.qs: one Qubit is one C4 block; the
+// logical instructions of the qodec have no body.
+operation x_all(block : Qubit) : Unit { body intrinsic; }
+
+operation EncodedHF(nLevels : Int, nPairs : Int,
+        rounds : Int) : (Result[], Result[]) {
+    use levels = Qubit[nLevels];
+    mutable flags = [];
+    for level in levels {
+        set flags += [prepare_z_all(level)]; }
+    for p in 0..nPairs - 1 { x_all(levels[p]); }
+    for _ in 1..rounds {
+        for level in levels { syndrome(level); } }
+    // ... measure_z_all on every block: occupations
+}
+\end{lstlisting}
+      \vspace{2pt}
+      {\footnotesize
+      \setlength{\tabcolsep}{3.5pt}
+      \begin{tabular}{@{}lccl@{}}
+        \toprule
+        gadget distance & baseline & ours & change\\
+        \midrule
+        preparations & $1$ & $2$ & flag qubit\\
+        \texttt{syndrome} & $1$ & $2$ & Reichardt's circuit\\
+        measurements, \texttt{cx\_all} & $2$ & $2$ & none\\
+        \texttt{x\_all}, the pair operator & -- & $2$ & added, $X_1X_2$\\
+        \bottomrule
+      \end{tabular}}\\[3pt]
+      \src{Gadget distance: the smallest number of circuit faults that
+      changes the logical action while every check stays silent.  The audit
+      does not test it.  Encoded determinant: $124$ physical operations
+      against $20$.}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 25. Error correction: results ───────────────────────────
+\begin{frame}{Error detection on the encoded Hartree--Fock determinant}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.55\linewidth}
+      \centering
+      \includegraphics[width=\linewidth]{figs/qdk_c4_detection.png}\\[-1pt]
+      \parbox{\linewidth}{\figcap{Noise of strength $p$ after every gate and
+      reset.  Left: wrong determinants among the accepted shots (open
+      symbols: none observed).  Right: shots kept.}}
+
+      \vspace{2pt}
+      {\footnotesize
+      \setlength{\tabcolsep}{5pt}
+      \begin{tabular}{@{}lrrrr@{}}
+        \toprule
+        $p$ & unencoded & detection & decoder & symmetry\\
+        \midrule
+        $10^{-3}$ & $100/10\,000$ & $0/9\,130$ & $369/9\,845$ & $0/9\,900$\\
+        $3\e{-3}$ & $304/10\,000$ & $2/7\,688$ & $1\,018/9\,565$ & $0/9\,696$\\
+        $10^{-2}$ & $976/10\,000$ & $28/4\,337$ & $2\,608/8\,648$ & $0/9\,024$\\
+        $3\e{-2}$ & $2\,725/10\,000$ & $44/879$ & $4\,291/6\,586$ & $0/7\,275$\\
+        \bottomrule
+      \end{tabular}}\\[1pt]
+      \src{Wrong determinants / accepted shots, $10\,000$ shots per point.}
+    \end{column}
+    \begin{column}{0.42\linewidth}
+      \begin{itemize}\setlength{\itemsep}{4pt}
+        \item \textbf{Detection works as a distance-two code should}: among
+              accepted shots, ten times fewer errors or better up to
+              $p=10^{-2}$, paid in discarded shots
+        \item \textbf{A distance-two code must not correct}: the default
+              decoder guesses and is worse than no encoding
+        \item \textbf{Here the symmetries of the model are the stronger
+              filter} ($N=4$, intact pairs), at no cost in qubits.  The
+              code is needed for phase errors, once the state is a
+              superposition
+      \end{itemize}
+      \vspace{1pt}
+      \begin{block}{Missing for the pipeline}
+        This qodec is Clifford.  Our circuits need rotations about logical
+        Pauli operators: the next step, and a question for the QDK team.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 26. Questions ───────────────────────────────────────────
 \begin{frame}{Questions for the QDK team}
   \begin{columns}[T,onlytextwidth]
     \begin{column}{0.49\linewidth}
@@ -853,20 +1463,23 @@ estimate(app, NeutralAtom(),
   \end{columns}
 \end{frame}
 
-% ── 17. Summary ─────────────────────────────────────────────
+% ── 27. Summary ─────────────────────────────────────────────
 \begin{frame}{Summary and next steps}
   \begin{columns}[T,onlytextwidth]
     \begin{column}{0.52\linewidth}
       \begin{itemize}\setlength{\itemsep}{5pt}
         \item \textbf{The pipeline runs on the QDK.}  The pair ansatz,
-              resolution refinement and the rodeo cycle are about 240 lines
+              resolution refinement and the rodeo cycle are about 250 lines
               of \Qs, and every block agrees with our tested package
         \item \textbf{The compiled circuits carry the gate counts of the
               paper}, block by block, from $192$ to $49\,600$
               CNOT-equivalents
         \item \textbf{The QDK added} what the paper lacks: QIR for a target,
-              logical and physical resource estimates, native gates on a
-              neutral-atom model, and a first noisy run
+              native gates on a neutral-atom model, a first noisy run, and
+              resource estimates resolved into instruction sets and Pareto
+              fronts
+        \item \textbf{A first error-detecting protocol}: one C4 block per
+              level, every gadget of distance two
         \item \textbf{QDK/Chemistry accepts the model} once the pairing force
               is written as an exchange integral with its symmetry partners;
               solver, mapper, state preparation, estimator and phase
@@ -881,17 +1494,69 @@ estimate(app, NeutralAtom(),
           \item Calibration of the controls as a device-level protocol
           \item Phase estimation against the rodeo filter at matched cost
           \item A noise model for the target machine
+          \item The encoded pair ansatz; a first Azure job
         \end{itemize}
       \end{block}
       \vspace{1pt}
-      \begin{block}{Material}
-        \texttt{QDKimplementations/} in the repository:
+      \begin{block}{Material: \texttt{QDKimplementations/}}
         \begin{itemize}\setlength{\itemsep}{1pt}
-          \item \texttt{PairingQDK.ipynb}, runs in three minutes
-          \item \texttt{pairing\_model.qs}, the \Qs{} source
+          \item \texttt{PairingQDK.ipynb}, runs in six minutes
+          \item two \Qs{} sources (\texttt{*.qs}), \texttt{azure\_submission/}
           \item \texttt{build\_notebook\_qdk.py}, builder and check
         \end{itemize}
       \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── 28. Recipe: Azure Quantum ───────────────────────────────
+\begin{frame}[fragile]{A short recipe: from the notebook to Azure Quantum}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.46\linewidth}
+      \begin{enumerate}\setlength{\itemsep}{4pt}
+        \item \textbf{Subscription}: an active Azure subscription
+        \item \textbf{Workspace}: at \texttt{portal.azure.com}, Create a
+              resource, Azure Quantum, Quick create (needs the Owner role)
+        \item \textbf{Resource ID}: on the workspace Overview page
+        \item \textbf{Setup}: \texttt{pip install "qdk[azure]"},
+              \texttt{az login}
+        \item \textbf{Target}: its QIR profile must match the program.
+              Base (IonQ, Rigetti) for the pair ansatz; Adaptive RI
+              (Quantinuum) for the rodeo cycle and its mid-circuit
+              measurement
+        \item \textbf{Simulator target first}; check the price on the
+              Providers tab; then the device
+        \item \textbf{Compare} with the notebook: determinant weight
+              $0.871$ (ansatz), acceptance $0.983$ (cycle)
+      \end{enumerate}
+    \end{column}
+    \begin{column}{0.51\linewidth}
+\begin{lstlisting}[language=Python]
+from qdk.azure import Workspace
+workspace = Workspace(
+    resource_id="/subscriptions/.../Workspaces/<name>")
+for target in workspace.get_targets():
+    print(target.name, target.current_availability)
+base = qdk.Context(target_profile=qsharp.TargetProfile.Base)
+base.eval(Path("pairing_model.qs").read_text())
+program = base.compile(base.code.SampleAnsatz, THETA)
+target = workspace.get_targets("ionq.simulator")
+job = target.submit(program, "pairing-pair-ansatz", shots=1000)
+job.wait_until_completed()
+counts = job.get_results()
+\end{lstlisting}
+      \begin{block}{In our notebook, section 9}
+        \begin{itemize}\setlength{\itemsep}{1pt}
+          \item \texttt{azure\_submission/}: pair ansatz ($8$ qubits,
+                $192$ CNOT-equivalents), one rodeo cycle ($9$ qubits, $832$
+                CNOTs), encoded determinant with its qodec
+          \item The last cell does these steps: set
+                \texttt{AZURE\_QUANTUM\_RESOURCE\_ID},
+                \texttt{AZURE\_QUANTUM\_TARGET}, \texttt{SUBMIT = True}
+        \end{itemize}
+      \end{block}
+      \src{Validated on the local simulator.  Nothing has been submitted yet:
+      this branch is untested.  Prices are set by the providers.}
     \end{column}
   \end{columns}
 \end{frame}
